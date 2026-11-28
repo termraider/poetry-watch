@@ -63,6 +63,36 @@ def page_info(book_id):
     return dec(lang), dec(pub)
 
 
+POETRY_TITLE = re.compile(r"\b(poem|poems|poetry|poetic|verse|verses|sonnet|sonnets|haiku|elegies|elegy|odes|ballads?|lyrics|"
+                          r"poemas?|poes[ií]as?|versos|sonetos|rimas|cantos?|canciones|coplas|"
+                          r"gedichte|po[eè]mes?|po[eé]sies?|poesie|liriche|poesia)\b", re.I)
+
+
+def kind_of(x):
+    """"poetry" when Apple tags it Poetry or the title reads like poetry; otherwise "prose" (novels, letters, essays)."""
+    if "Poetry" in (x.get("genres") or []) or POETRY_TITLE.search(x.get("trackName") or ""):
+        return "poetry"
+    return "prose"
+
+
+STOP = {"en": "the and of to in is with that for this his her are was from by on as".split(),
+        "es": "el la los las de del que y en una por con para su sus es se al lo como más".split(),
+        "fr": "le les des et est une du dans pour qui sur pas au aux avec ce son".split(),
+        "it": "il che di della delle per non una sono gli nel è anche dei alla".split(),
+        "pt": "o os que não uma com do da dos das para em são mais seu sua".split(),
+        "de": "der die und das ist mit von zu den nicht ein eine auf für sich dem".split()}
+
+
+def guess_lang(text):
+    """A quick language guess from the title and Apple's description, until the book page confirms it."""
+    words = re.findall(r"[a-zà-ÿ]+", (text or "").lower())[:400]
+    if len(words) < 6:
+        return ""
+    score = {k: sum(w in set(v) for w in words) for k, v in STOP.items()}
+    best = max(score, key=score.get)
+    return best if score[best] >= 3 else ""
+
+
 def likely_reprint(pub):
     p = (pub or "").lower()
     return any(k in p for k in REPRINT_HINTS)
@@ -102,8 +132,16 @@ def main():
         art = x.get("artworkUrl100")
         if art and m.get("art") != art:
             m["art"] = art
-        if x.get("releaseDate") and not m.get("year"):
+        if x.get("releaseDate") and not m.get("date"):
+            m["date"] = x["releaseDate"][:10]
             m["year"] = x["releaseDate"][:4]
+        if x.get("artistIds") and not m.get("aids"):
+            m["aids"] = x["artistIds"]
+            m["an"] = x.get("artistName", "")
+        if "kind" not in m:
+            m["kind"] = "poetry" if m.get("src") != "found" else kind_of(x)
+        if not m.get("lang") and not m.get("lg"):
+            m["lg"] = guess_lang(m.get("title", "") + " " + (x.get("description") or ""))
         old = prices["books"].get(i)
         old_p = old[0] if old else None
         if new < THRESHOLD and (old_p is None or old_p >= THRESHOLD):
@@ -132,6 +170,8 @@ def main():
         m = books[i]
         lang = (m.get("lang") or "").lower()
         if lang and not (lang.startswith("en") or lang.startswith("es")):
+            continue
+        if m.get("src") == "found" and likely_reprint(m.get("pub")):
             continue
         prev = [p for d, p in hist.get(i, [])[:-1]]
         was = prev[-1] if prev else None

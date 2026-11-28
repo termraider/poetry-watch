@@ -8,7 +8,10 @@ const longDate = d => new Date(d + "T12:00:00").toLocaleDateString("en-US", {wee
 const SHEETS = ["Living poets", "Died 1990–2026", "Died 1950–1989", "Died 1900–1949"];
 const REPRINT = ["public domain","cheapest books","gaeditori","guru's press","l'aleph","classic books library","digicat","e-artnow","musaicum","good press","bauer books","anboco","delphi classics","independently published","createspace"];
 const isReprint = pub => { const p = (pub || "").toLowerCase(); return p && REPRINT.some(k => p.includes(k)); };
-const LANG = l => !l ? "" : l.toLowerCase().startsWith("es") ? "Spanish" : l.toLowerCase().startsWith("en") ? "English" : l;
+const LANGS = {en:"English", es:"Spanish", fr:"French", it:"Italian", pt:"Portuguese", de:"German", pl:"Polish", nl:"Dutch", ru:"Russian", sv:"Swedish", da:"Danish", ca:"Catalan", tr:"Turkish", el:"Greek", ja:"Japanese", zh:"Chinese", ko:"Korean", ar:"Arabic", he:"Hebrew", cs:"Czech", hu:"Hungarian", ro:"Romanian", fi:"Finnish", no:"Norwegian", nb:"Norwegian"};
+const LANG = l => !l ? "" : LANGS[l.toLowerCase().slice(0, 2)] || l;
+const langOf = b => (b.lang || b.lg || "").toLowerCase().slice(0, 2);   // "lg" is a guess until the book page confirms it
+const ADD_URL = "https://github.com/termraider/poetry-watch/issues/new?template=add-book.yml";
 const apple = id => `https://books.apple.com/us/book/id${id}`;
 const art = (url, size) => url ? url.replace(/\/\d+x\d+(bb)?\.(jpg|png)$/, `/${size}x${size}bb.jpg`) : "";
 
@@ -36,14 +39,37 @@ function paintOwn(el) {
   const on = owned(el.dataset.own);
   el.classList.toggle("on", on);
   el.setAttribute("aria-pressed", on);
-  el.innerHTML = el.classList.contains("wide") ? (on ? "✓ In my library" : "+ Add to my library") : (on ? "✓ Owned" : "+ Own");
+  el.innerHTML = el.classList.contains("wide") ? (on ? "✓ In my library" : "+ Add to my library") : (on ? "✓" : "+");
+  el.setAttribute("aria-label", on ? "In my library" : "Add to my library");
   el.title = on ? "In your library. Click to remove." : "Mark as in your library";
   const c = el.closest(".card"); if (c) c.classList.toggle("owned", on);
 }
-const ownBtn = (id, wide) => `<button class="own${wide ? " wide" : ""}${owned(id) ? " on" : ""}" data-own="${id}" aria-pressed="${owned(id)}">${wide ? (owned(id) ? "✓ In my library" : "+ Add to my library") : (owned(id) ? "✓ Owned" : "+ Own")}</button>`;
+const ownBtn = (id, wide) => `<button class="own${wide ? "  wide" : " ico"}${owned(id) ? " on" : ""}" data-own="${id}" aria-pressed="${owned(id)}" aria-label="${owned(id) ? "In my library" : "Add to my library"}" title="${owned(id) ? "In your library. Click to remove." : "Mark as in your library"}">${wide ? (owned(id) ? "✓ In my library" : "+ Add to my library") : (owned(id) ? "✓" : "+")}</button>`;
+// Opens the book straight in the Books app (where it shows whether you already bought it)
+const BOOK_ICON = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5C4.5 4 8 4 12 6c4-2 7.5-2 10-.5V19c-2.5-1.5-6-1.5-10 .5-4-2-7.5-2-10-.5z"/><path d="M12 6v13.5"/></svg>`;
+const openBtn = id => `<button class="opn ico" data-open="${id}" aria-label="Open in Apple Books" title="Open in Apple Books">${BOOK_ICON}</button>`;
+const booksApp = id => `itms-books://books.apple.com/us/book/id${id}`;
+// Not interested: hidden everywhere unless you choose to show them (pw_nope: {appleId: 1})
+let NOPE = store.get("pw_nope", {});
+const nope = id => !!NOPE[id];
+function toggleNope(id) {
+  if (nope(id)) delete NOPE[id]; else NOPE[id] = 1;
+  store.set("pw_nope", NOPE);
+  document.querySelectorAll(`[data-nope="${id}"]`).forEach(el => {
+    el.classList.toggle("on", nope(id));
+    el.textContent = el.classList.contains("wide") ? (nope(id) ? "✕ Not interested (undo)" : "✕ Not interested") : (nope(id) ? "Undo" : "✕");
+    el.title = nope(id) ? "Show this book again" : "Not interested: hide this book";
+    const row = el.closest(".card, tr"); if (row && !state.nope && !el.classList.contains("wide")) row.classList.toggle("dismissed", nope(id));
+  });
+}
+const nopeBtn = (id, wide) => `<button aria-label="Not interested" class="nope${wide ? " wide" : " ico"}${nope(id) ? " on" : ""}" data-nope="${id}" title="${nope(id) ? "Show this book again" : "Not interested: hide this book"}">${wide ? (nope(id) ? "✕ Not interested (undo)" : "✕ Not interested") : (nope(id) ? "Undo" : "✕")}</button>`;
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-own]");
-  if (b) { e.preventDefault(); e.stopPropagation(); toggleOwn(b.dataset.own); }
+  if (b) { e.preventDefault(); e.stopPropagation(); toggleOwn(b.dataset.own); return; }
+  const o = e.target.closest("[data-open]");
+  if (o) { e.preventDefault(); e.stopPropagation(); location.href = /Mac|iPhone|iPad/.test(navigator.userAgent) ? booksApp(o.dataset.open) : apple(o.dataset.open); return; }
+  const n = e.target.closest("[data-nope]");
+  if (n) { e.preventDefault(); e.stopPropagation(); toggleNope(n.dataset.nope); }
 }, true);
 
 function cover(id, big) {
@@ -57,9 +83,11 @@ function tags(id, extra = {}) {
   if (extra.ownTag && owned(id)) t.push(`<span class="tag mine">In my library</span>`);
   if (gone(id)) t.push(`<span class="tag rep" title="Apple's store didn't return this book in the last check">Not on Apple Books</span>`);
   else if (p && p[0] > 0 && p[0] < 2.99 && p[0] <= p[1]) t.push(`<span class="tag atl">Lowest ever</span>`);
-  const L = LANG(b.lang);
-  if (L === "Spanish") t.push(`<span class="tag es">Spanish</span>`);
-  else if (L && L !== "English") t.push(`<span class="tag">${esc(L)}</span>`);
+  if (b.src === "mine") t.push(`<span class="tag mine">Added by you</span>`);
+  const lc = langOf(b), L = LANG(lc), guess = !b.lang && b.lg ? " (guess)" : "";
+  if (lc === "es") t.push(`<span class="tag es" title="Spanish${guess}">Spanish</span>`);
+  else if (L && lc !== "en") t.push(`<span class="tag" title="${esc(L + guess)}">${esc(L)}</span>`);
+  if (b.kind === "prose") t.push(`<span class="tag">Prose</span>`);
   if (b.tab === "Reprint") t.push(`<span class="tag">Reprint list</span>`);
   if (isReprint(b.pub)) t.push(`<span class="tag rep" title="Publisher looks like a public-domain reprint outfit">Likely unofficial</span>`);
   if (extra.sheet) t.push(`<span class="tag">${esc(b.sheet)}</span>`);
@@ -68,7 +96,7 @@ function tags(id, extra = {}) {
 function card(id, was, now) {
   const b = B[id] || {poet:"", title:""};
   now = now ?? cur(id);
-  return `<a class="card${owned(id) ? " owned" : ""}" href="#/book/${id}">${cover(id)}<div>${ownBtn(id)}
+  return `<a class="card${owned(id) ? " owned" : ""}" href="#/book/${id}">${cover(id)}<div><span class="btns">${nopeBtn(id)}${openBtn(id)}${ownBtn(id)}</span>
     <div class="poet">${esc(b.poet)}</div><div class="title">${esc(b.title)}</div>
     <div class="price">${was != null ? `<span class="was mono">${money(was)}</span>` : ""}<span class="now mono">${money(now)}</span></div>
     ${tags(id, {sheet:1})}${b.pub ? `<div class="poet" style="margin-top:4px">${esc(b.pub)}</div>` : ""}</div></a>`;
@@ -83,7 +111,7 @@ function pageDrops() {
   const atl = live.filter(p => p[0] < 2.99 && p[0] <= p[1]).length;
   const today = days[0];
   let html = `<div class="hero"><h1>Poetry ebooks that just got cheap.</h1>
-    <p>Every morning Poetry Watch checks ${Object.keys(B).length.toLocaleString()} poetry ebooks on Apple Books and lists the English and Spanish editions that dropped below $2.99.</p>
+    <p>Every morning Poetry Watch checks ${Object.keys(B).length.toLocaleString()} ebooks by ${new Set(Object.values(B).map(b => b.poet)).size.toLocaleString()} poets on Apple Books and lists the English and Spanish editions that dropped below $2.99.</p>
     <div class="stats">
       <div class="stat"><b>${today ? today.drops.length : 0}</b><span>new drops ${today && today.date === checked ? "today" : "on " + fmtDate(today?.date || checked)}</span></div>
       <div class="stat"><b>${under.toLocaleString()}</b><span>books under $2.99 now</span></div>
@@ -101,7 +129,7 @@ function daySection(day, isTop) {
   const groups = {};
   const hide = store.get("pw_hide_owned", true);
   const mine = day.drops.filter(r => owned(r[5])).length;
-  day.drops.filter(r => !(hide && owned(r[5]))).forEach(r => (groups[r[4]] = groups[r[4]] || []).push(r));
+  day.drops.filter(r => !(hide && owned(r[5])) && !nope(r[5])).forEach(r => (groups[r[4]] = groups[r[4]] || []).push(r));
   const order = SHEETS.filter(s => groups[s]).concat(Object.keys(groups).filter(s => !SHEETS.includes(s)));
   return `<section><div class="daytitle"><h2 style="margin:0">${isTop ? "Today's drops" : longDate(day.date)}</h2><span class="mono">${fmtDate(day.date)} · ${day.drops.length} ${day.drops.length === 1 ? "book" : "books"}</span>${mine ? `<button class="link" id="hideowned">${hide ? `Show ${mine} I own` : `Hide ${mine} I own`}</button>` : ""}</div>
     ${!Object.keys(groups).length ? `<div class="empty">You own every book that dropped that day.</div>` : ""}
@@ -129,40 +157,58 @@ function wireHide() {
   if (b) b.onclick = () => { store.set("pw_hide_owned", !store.get("pw_hide_owned", true)); route(true); };
 }
 
-const state = {q:"", lib:"", sheet:"", max:"paid", tab:"", sort:"price", n:60};
+const state = {q:"", poet:"", lib:"", sheet:"", max:"paid", lang:"", kind:"", src:"", nope:false, sort:"price", n:60};
+const opts = (id, label, list) => `<select id="${id}" aria-label="${label}">${list.map(([v, l]) => `<option value="${v}" ${v === String(state[id]) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
 function pageBrowse(params) {
   Object.assign(state, params);
-  app.innerHTML = `<div class="hero"><h1>Browse the watchlist</h1><p>All ${Object.keys(B).length.toLocaleString()} watched books with today's Apple Books price and the lowest price seen since ${fmtDate(since)}.</p></div>
+  const poetMode = !!state.poet;
+  const n = poetMode ? Object.values(B).filter(b => b.poet === state.poet).length : Object.keys(B).length;
+  if (poetMode && !Object.values(B).some(b => b.poet === state.poet)) return app.innerHTML = `<p class="pad muted">No books for ${esc(state.poet)}. <a href="#/poets">All poets</a></p>`;
+  app.innerHTML = (poetMode ? `<p style="margin-top:24px"><a href="#/poets">← All poets</a></p><div class="hero" style="padding-top:8px"><h1>${esc(state.poet)}</h1><p>${esc(Object.values(B).find(b => b.poet === state.poet).sheet)} · ${n.toLocaleString()} ${n === 1 ? "ebook" : "ebooks"} on Apple Books</p></div>`
+    : `<div class="hero"><h1>Browse</h1><p>All ${n.toLocaleString()} watched ebooks with today's Apple Books price and the lowest price seen. Not finding one? <a href="${ADD_URL}" target="_blank" rel="noopener">Add a book</a>.</p></div>`) + `
   <div class="controls">
-    <input id="q" type="search" placeholder="Search poet or title" aria-label="Search poet or title" value="${esc(state.q)}">
-    <select id="sheet" aria-label="Sheet"><option value="">All poets</option>${SHEETS.map(s => `<option ${s === state.sheet ? "selected" : ""}>${s}</option>`).join("")}</select>
-    <select id="max" aria-label="Price">${[["","Any price"],["paid","$0.99–$2.98 (not free)"],["0.99","$0.99 or less"],["2.99","Under $2.99"],["4.99","$4.99 or less"],["atl","At lowest ever"]].map(([v,l]) => `<option value="${v}" ${v === state.max ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <select id="tab" aria-label="Edition"><option value="">All editions</option><option value="Books" ${state.tab === "Books" ? "selected" : ""}>Main list</option><option value="Reprint" ${state.tab === "Reprint" ? "selected" : ""}>Reprint list</option></select>
-    <select id="lib" aria-label="Library">${[["","Owned or not"],["not","Not in my library"],["mine","In my library"]].map(([v,l]) => `<option value="${v}" ${v === state.lib ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <select id="sort" aria-label="Sort">${[["price","Cheapest first"],["poet","Poet A–Z"],["title","Title A–Z"]].map(([v,l]) => `<option value="${v}" ${v === state.sort ? "selected" : ""}>${l}</option>`).join("")}</select>
+    <input id="q" type="search" placeholder="${poetMode ? "Search " + esc(state.poet) + "'s books" : "Search poet or title"}" aria-label="Search" value="${esc(state.q)}">
+    ${poetMode ? "" : opts("sheet", "Sheet", [["", "All poets"], ...SHEETS.map(x => [x, x]), ["Added by me", "Added by me"]])}
+    ${opts("max", "Price", [["", "Any price"], ["paid", "$0.99–$2.98 (not free)"], ["0.99", "$0.99 or less"], ["2.99", "Under $2.99"], ["4.99", "$4.99 or less"], ["atl", "At lowest ever"]])}
+    ${opts("lang", "Language", [["", "Any language"], ["en", "English"], ["es", "Spanish"], ["enes", "English or Spanish"], ["other", "Other languages"]])}
+    ${opts("kind", "Type", [["", "Poetry and prose"], ["poetry", "Poetry"], ["prose", "Novels and prose"]])}
+    ${opts("src", "Source", [["", "All sources"], ["list", "On my sheets"], ["found", "Found by Poetry Watch"], ["mine", "Added by me"]])}
+    ${opts("lib", "Library", [["", "Owned or not"], ["not", "Not in my library"], ["mine", "In my library"]])}
+    ${opts("sort", "Sort", [["price", "Cheapest first"], ["new", "Newest first"], ["old", "Oldest first"], ["title", "Title A–Z"], ...(poetMode ? [] : [["poet", "Poet A–Z"]])])}
+    <label class="check"><input type="checkbox" id="nope" ${state.nope ? "checked" : ""}> Show not interested</label>
   </div><div id="results"></div>`;
-  ["q","sheet","max","tab","lib","sort"].forEach(k => $("#" + k).addEventListener("input", e => { state[k] = e.target.value; state.n = 60; renderBrowse(); }));
+  ["q", "sheet", "max", "lang", "kind", "src", "lib", "sort", "nope"].forEach(k => { const el = $("#" + k); if (el) el.addEventListener("input", e => { state[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value; state.n = 60; renderBrowse(); }); });
   renderBrowse();
 }
 function renderBrowse() {
-  const q = state.q.trim().toLowerCase();
+  const q = state.q.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const words = q.split(/\s+/).filter(Boolean);
   let list = Object.keys(B).filter(id => {
     const b = B[id], p = P[id];
+    if (state.poet && b.poet !== state.poet) return false;
+    if (!state.nope && nope(id)) return false;
     if (state.sheet && b.sheet !== state.sheet) return false;
-    if (state.tab && b.tab !== state.tab) return false;
+    if (state.kind && (b.kind || "poetry") !== state.kind) return false;
+    if (state.src && (b.src || "list") !== state.src) return false;
+    if (state.lang) { const l = langOf(b); if (state.lang === "enes" ? !(l === "en" || l === "es") : state.lang === "other" ? (!l || l === "en" || l === "es") : l !== state.lang) return false; }
     if (state.lib && (state.lib === "mine") !== owned(id)) return false;
     if (state.max) { if (!p || cur(id) == null) return false; if (state.max === "atl" ? !(p[0] <= p[1]) : state.max === "paid" ? !(p[0] > 0 && p[0] < 2.99) : (state.max === "2.99" ? p[0] >= 2.99 : p[0] > +state.max)) return false; }
-    return !q || (b.poet + " " + b.title).toLowerCase().includes(q);
+    if (!words.length) return true;
+    const hay = (b.poet + " " + b.title + " " + (b.pub || "")).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    return words.every(w => hay.includes(w));
   });
+  const d = id => B[id].date || (B[id].year ? B[id].year + "-01-01" : "");
   const cmp = {price:(a,b) => (sortP(a) - sortP(b)) || B[a].poet.localeCompare(B[b].poet),
+               new:(a,b) => d(b).localeCompare(d(a)) || B[a].title.localeCompare(B[b].title),
+               old:(a,b) => (d(a) || "9999").localeCompare(d(b) || "9999") || B[a].title.localeCompare(B[b].title),
                poet:(a,b) => B[a].poet.localeCompare(B[b].poet) || B[a].title.localeCompare(B[b].title),
-               title:(a,b) => B[a].title.localeCompare(B[b].title)}[state.sort];
+               title:(a,b) => B[a].title.replace(/^(the|a|an|el|la|los|las) /i, "").localeCompare(B[b].title.replace(/^(the|a|an|el|la|los|las) /i, ""))}[state.sort];
   list.sort(cmp);
   const shown = list.slice(0, state.n);
-  $("#results").innerHTML = (shown.length ? `<div class="tablebox"><table><thead><tr><th>Poet</th><th>Title</th><th class="num">Price</th><th class="num">Lowest</th><th>Sheet</th><th></th></tr></thead><tbody>${shown.map(id => {
+  $("#results").innerHTML = (shown.length ? `<div class="tablebox"><table><thead><tr>${state.poet ? "" : "<th>Poet</th>"}<th>Title</th><th>Year</th><th class="num">Price</th><th class="num">Lowest</th><th></th></tr></thead><tbody>${shown.map(id => {
       const b = B[id], p = P[id] || [];
-      return `<tr><td><a href="#/poet/${encodeURIComponent(b.poet)}" style="color:inherit">${esc(b.poet)}</a></td><td><a href="#/book/${id}">${esc(b.title)}</a>${tags(id)}</td><td class="num mono">${gone(id) ? "—" : money(p[0])}</td><td class="num mono">${money(p[1])}</td><td class="muted" style="white-space:nowrap">${esc(b.sheet)}</td><td>${ownBtn(id)}</td></tr>`;
-    }).join("")}</tbody></table></div>` : `<div class="empty">No books match.</div>`) +
+      return `<tr class="${nope(id) ? "isnope" : ""}">${state.poet ? "" : `<td><a href="#/poet/${encodeURIComponent(b.poet)}" style="color:inherit">${esc(b.poet)}</a></td>`}<td><a href="#/book/${id}">${esc(b.title)}</a>${tags(id)}</td><td class="mono muted">${esc(b.year || "")}</td><td class="num mono">${gone(id) ? "—" : money(p[0])}</td><td class="num mono">${money(p[1])}</td><td class="btncell">${nopeBtn(id)}${openBtn(id)}${ownBtn(id)}</td></tr>`;
+    }).join("")}</tbody></table></div>` : `<div class="empty">No books match. <a href="${ADD_URL}" target="_blank" rel="noopener">Add one from an Apple Books link</a>.</div>`) +
     `<p class="muted" style="font-size:.9rem">${list.length.toLocaleString()} ${list.length === 1 ? "book" : "books"}${list.length > shown.length ? `, showing ${shown.length}` : ""}</p>` +
     (list.length > shown.length ? `<div class="more"><button id="more">Show more</button></div>` : "");
   const m = $("#more"); if (m) m.onclick = () => { state.n += 120; renderBrowse(); };
@@ -173,14 +219,9 @@ function pagePoets() {
   for (const [id, b] of Object.entries(B)) { const x = by[b.poet] = by[b.poet] || {n:0, low:null, sheet:b.sheet}; x.n++; const p = cur(id); if (p != null && (x.low == null || p < x.low)) x.low = p; }
   const names = Object.keys(by).sort((a, b) => a.split(" ").pop().localeCompare(b.split(" ").pop()) || a.localeCompare(b));
   app.innerHTML = `<div class="hero"><h1>Poets</h1><p>${names.length.toLocaleString()} poets, from living writers to those who died in the early 1900s. The number is the cheapest watched ebook right now.</p></div>
-  ${SHEETS.map(s => { const ns = names.filter(n => by[n].sheet === s); return ns.length ? `<section><h2>${s}</h2><div class="poets">${ns.map(n => `<a href="#/poet/${encodeURIComponent(n)}"><span>${esc(n)} <span class="muted">(${by[n].n})</span></span><span class="n mono ${by[n].low < 2.99 ? "now" : "muted"}" style="font-size:.9rem">${money(by[n].low)}</span></a>`).join("")}</div></section>` : ""; }).join("")}`;
+  ${[...SHEETS, "Added by me"].map(s => { const ns = names.filter(n => by[n].sheet === s); return ns.length ? `<section><h2>${s}</h2><div class="poets">${ns.map(n => `<a href="#/poet/${encodeURIComponent(n)}"><span>${esc(n)} <span class="muted">(${by[n].n})</span></span><span class="n mono ${by[n].low < 2.99 ? "now" : "muted"}" style="font-size:.9rem">${money(by[n].low)}</span></a>`).join("")}</div></section>` : ""; }).join("")}`;
 }
-function pagePoet(name) {
-  const ids = Object.keys(B).filter(id => B[id].poet === name).sort((a, b) => (sortP(a) - sortP(b)) || B[a].title.localeCompare(B[b].title));
-  if (!ids.length) return app.innerHTML = `<p class="pad muted">No books for ${esc(name)}. <a href="#/poets">All poets</a></p>`;
-  app.innerHTML = `<p style="margin-top:24px"><a href="#/poets">← All poets</a></p><div class="hero" style="padding-top:8px"><h1>${esc(name)}</h1><p>${esc(B[ids[0]].sheet)} · ${ids.length} watched ${ids.length === 1 ? "ebook" : "ebooks"}</p></div>
-    <div class="grid">${ids.map(id => card(id)).join("")}</div>`;
-}
+function pagePoet(name) { pageBrowse({poet: name, q: "", sheet: "", max: "", src: "", sort: "price"}); }
 
 async function pageBook(id) {
   const b = B[id];
@@ -191,8 +232,8 @@ async function pageBook(id) {
     <h1 style="margin-top:4px">${esc(b.title)}</h1>
     ${gone(id) ? `<div class="empty" style="margin-top:12px">Apple's US store stopped listing this edition on ${fmtDate(MISSING[id])}, so it may have been removed or replaced. Poetry Watch keeps checking in case it comes back. Its last price was ${money(p[0])}.</div>` : `<div class="price" style="margin-top:12px"><span class="now mono" style="font-size:1.6rem">${money(p[0])}</span>${p[0] != null && p[0] <= p[1] ? "" : `<span class="muted">lowest seen ${money(p[1])}${p[2] ? " on " + fmtDate(p[2]) : ""}</span>`}</div>`}
     ${tags(id, {ownTag:1})}
-    <dl><dt>Sheet</dt><dd>${esc(b.sheet)}${b.tab === "Reprint" ? " · reprint list" : ""}</dd>${b.pub ? `<dt>Publisher</dt><dd>${esc(b.pub)}</dd>` : ""}${b.lang ? `<dt>Language</dt><dd>${esc(LANG(b.lang))}</dd>` : ""}${b.year ? `<dt>Released</dt><dd>${esc(b.year)}</dd>` : ""}<dt>Checked</dt><dd>${fmtDate(checked)}</dd></dl>
-    <a href="${apple(id)}" target="_blank" rel="noopener"><button class="primary">Open in Apple Books</button></a> ${ownBtn(id, true)}
+    <dl><dt>Sheet</dt><dd>${esc(b.sheet)}${b.tab === "Reprint" ? " · reprint list" : ""}${b.src === "found" ? " · found by Poetry Watch" : b.src === "mine" ? " · added by you" : ""}</dd><dt>Type</dt><dd>${b.kind === "prose" ? "Novel or prose" : "Poetry"}</dd>${b.pub ? `<dt>Publisher</dt><dd>${esc(b.pub)}</dd>` : ""}${langOf(b) ? `<dt>Language</dt><dd>${esc(LANG(langOf(b)))}${!b.lang ? ' <span class="muted">(best guess)</span>' : ""}</dd>` : ""}${b.year ? `<dt>Released</dt><dd>${esc(b.year)}</dd>` : ""}<dt>Checked</dt><dd>${fmtDate(checked)}</dd></dl>
+    <a href="${apple(id)}" target="_blank" rel="noopener"><button class="primary">Open in Apple Books</button></a> <button data-open="${id}" class="own wide">${BOOK_ICON} Books app</button> ${ownBtn(id, true)} ${nopeBtn(id, true)}
   </div></div><section><h2>Price history</h2><div class="chart" id="chart"><p class="muted">Loading history…</p></div></section>`;
   if (!H) H = await fetch("data/history.json").then(r => r.json()).catch(() => ({}));
   const el = $("#chart"); if (el) el.innerHTML = chart(H[id] || [], p[0]);
@@ -225,11 +266,13 @@ function pageLibrary() {
   app.innerHTML = `<div class="hero"><h1>My library</h1>
     <p>${ids.length ? `${ids.length} ${ids.length === 1 ? "book" : "books"} you own.` : "Nothing here yet."} Tap <b>+ Own</b> on any book to add it. Books you own are hidden from the drops list (you can show them again there).</p>
     <div class="controls">
+      <a href="${ADD_URL}" target="_blank" rel="noopener"><button class="primary">+ Add a book from Apple Books</button></a>
       <button id="exp">Download library.json</button>
       <label class="btnlike">Import library.json<input id="imp" type="file" accept="application/json,.json" hidden></label>
     </div>
     <p class="muted" style="font-size:.9rem">Your library is saved in this browser${local ? ` (${local} ${local === 1 ? "book isn't" : "books aren't"} in the repo yet)` : ""}. To keep owned books out of your phone alerts and see them on every device, download <code>library.json</code> and put it in the repo's <code>data</code> folder. Import moves a library between browsers.</p></div>
-    ${ids.length ? `<div class="grid">${ids.map(id => card(id)).join("")}</div>` : `<div class="empty">Search on the <a href="#/browse">Browse</a> page, then tap <b>+ Own</b> on the books you have.</div>`}`;
+    ${ids.length ? `<div class="grid">${ids.map(id => card(id)).join("")}</div>` : `<div class="empty">Search on the <a href="#/browse">Browse</a> page, then tap <b>+ Own</b> on the books you have.</div>`}
+    ${(() => { const no = Object.keys(NOPE).filter(id => B[id]); return no.length ? `<section><h2>Not interested (${no.length})</h2><p class="muted">Hidden everywhere else. Click Undo to bring one back.</p><div class="tablebox"><table><tbody>${no.map(id => `<tr><td>${esc(B[id].poet)}</td><td><a href="#/book/${id}">${esc(B[id].title)}</a></td><td class="btncell">${nopeBtn(id)}</td></tr>`).join("")}</tbody></table></div></section>` : ""; })()}`;
   $("#exp").onclick = () => {
     const out = {}; ownedIds().forEach(id => out[id] = LIB[id] || REPO_LIB[id] || checked);
     const a = document.createElement("a");
@@ -251,7 +294,7 @@ function alertLine(msg) { const p = document.createElement("p"); p.className = "
 
 function pageAbout() {
   app.innerHTML = `<div class="hero prose"><h1>How Poetry Watch works</h1>
-  <p>Poetry Watch follows ${Object.keys(B).length.toLocaleString()} poetry ebooks on the US Apple Books store. The poets are grouped into four lists: living poets, and poets who died in 1990–2026, 1950–1989 and 1900–1949.</p>
+  <p>Poetry Watch follows ${Object.keys(B).length.toLocaleString()} ebooks on the US Apple Books store. It started from four lists of poets: living poets, and poets who died in 1990–2026, 1950–1989 and 1900–1949. It now adds every other ebook Apple sells by those poets, novels and translations included, leaving out public-domain reprint outfits. Books you add from an Apple Books link show up too.</p>
   <p>Every morning a small script on GitHub asks Apple's public price API for every book. A book counts as a <b>drop</b> when its price falls below $2.99 after being $2.99 or more, and its edition is in English or Spanish. Books that stay cheap aren't listed again until they go back up and drop once more.</p>
   <p><b>Lowest ever</b> means the price matches the lowest Poetry Watch has seen since ${fmtDate(since)}. <b>Likely unofficial</b> flags publishers that look like public-domain reprint outfits rather than the poet's established publisher. Those editions are often poorly formatted or incomplete.</p>
   <p>Subscribe to the <a href="feed.xml">RSS feed</a> to get drops in your reader. The data is plain JSON, free to reuse. Prices can change at any time, so check the price in Apple Books before you buy.</p>
@@ -264,7 +307,7 @@ function route(keepScroll) {
   const [page, ...rest] = h.split("/"); const arg = rest.join("/");
   document.querySelectorAll("nav a[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === ({"":"drops", day:"drops", book:"", poet:"poets"}[page] ?? page)));
   if (keepScroll !== true) window.scrollTo(0, 0);
-  if (page === "browse") pageBrowse({});
+  if (page === "browse") pageBrowse({poet: ""});
   else if (page === "library") pageLibrary();
   else if (page === "poets") pagePoets();
   else if (page === "poet") pagePoet(arg);
@@ -281,6 +324,14 @@ Promise.all([...["books", "prices", "drops"].map(f => fetch(`data/${f}.json`, {c
     B = b; const c = $("#libcount"); if (c) c.textContent = ownedIds().length || ""; P = p.books; D = d.history; checked = p.checked; since = p.since || (D[0] && D[0].date) || checked;
     $("#checked").textContent = fmtDate(checked);
     addEventListener("hashchange", route); route();
+    const gq = $("#gq"); let gt;
+    gq.addEventListener("input", () => { clearTimeout(gt); gt = setTimeout(() => {
+      state.q = gq.value; state.n = 60;
+      if (location.hash.startsWith("#/browse") && !state.poet) { const q = $("#q"); if (q) q.value = gq.value; renderBrowse(); }
+      else { state.max = ""; location.hash = "#/browse"; }
+    }, 200); });
+    $("#gs").addEventListener("submit", e => { e.preventDefault(); gq.blur(); });
+    addEventListener("keydown", e => { if (e.key === "/" && !e.target.closest("input,select,textarea")) { e.preventDefault(); gq.focus(); } });
     addEventListener("keydown", e => {
       if (e.target.closest("input,select,textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
       const a = e.key === "ArrowLeft" ? $('a[rel="prev"]') : e.key === "ArrowRight" ? $('a[rel="next"]') : null;

@@ -9,6 +9,9 @@ on:
       force:
         description: "Check again even if today was already checked (1 = yes)"
         default: "0"
+      poets:
+        description: "How many poets to look for new books (all is about 450)"
+        default: "150"
 
 permissions:
   contents: write
@@ -20,7 +23,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,6 +34,12 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           FORCE: ${{ github.event.inputs.force }}
         run: python scripts/check.py
+      - name: Add other books by the watched poets
+        continue-on-error: true
+        timeout-minutes: 35
+        env:
+          MAX_POETS: ${{ github.event.inputs.poets || '150' }}
+        run: python scripts/discover.py
       - name: Save changes
         run: |
           git config user.name "poetry-watch bot"
@@ -38,4 +47,4 @@ jobs:
           git add -A data feed.xml
           if git diff --cached --quiet; then echo "No changes."; exit 0; fi
           git commit -m "Prices for $(TZ=America/New_York date +%F)"
-          git push
+          git pull --rebase -q && git push

@@ -1,0 +1,19 @@
+name: Add a book
+description: Add Apple Books ebooks to the Poetry Watch watchlist
+title: "Add a book"
+labels: ["add-book"]
+body:
+  - type: textarea
+    id: links
+    attributes:
+      label: Apple Books links
+      description: Paste one or more share links from Apple Books (Share → Copy Link), one per line.
+      placeholder: https://books.apple.com/us/book/love-is-a-dog-from-hell/id363687497
+    validations:
+      required: true
+  - type: checkboxes
+    id: all
+    attributes:
+      label: Options
+      options:
+        - label: Also watch every other ebook by this author

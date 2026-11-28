@@ -1,0 +1,46 @@
+name: Add a book
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: price-check
+  cancel-in-progress: false
+
+jobs:
+  add:
+    # Only the repo owner's "Add a book" issues change the watchlist
+    if: contains(github.event.issue.labels.*.name, 'add-book') && github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Add the books
+        env:
+          ADD_TEXT: ${{ github.event.issue.body }}
+          ADD_ALL: ${{ contains(github.event.issue.body, '- [x] Also watch every other') && '1' || '0' }}
+        run: python scripts/add.py > summary.md && cat summary.md
+      - name: Save changes
+        run: |
+          git config user.name "poetry-watch bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data
+          if ! git diff --cached --quiet; then
+            git commit -m "Add books from #${{ github.event.issue.number }}"
+            git pull --rebase -q && git push
+          fi
+      - name: Reply and close
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { cat summary.md; echo; echo "The site shows them in about a minute: https://termraider.github.io/poetry-watch/#/library"; } > reply.md
+          gh issue comment ${{ github.event.issue.number }} -R ${{ github.repository }} -F reply.md
+          gh issue close ${{ github.event.issue.number }} -R ${{ github.repository }}

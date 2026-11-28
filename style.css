@@ -85,8 +85,9 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .own.on{color:var(--ok);background:var(--okbg);border-color:transparent}
 .own.wide{font-size:.95rem;padding:8px 14px;border-radius:8px;vertical-align:middle}
 .card{position:relative}
-.card .own{position:absolute;top:10px;right:10px}
-.card .own + .poet{padding-right:64px}
+.card .btns{position:absolute;bottom:10px;right:10px;display:flex;gap:6px}
+.card{padding-bottom:50px}
+
 .card.owned{opacity:.72}
 .card.owned:hover{opacity:1}
 .tag.mine{background:var(--okbg);color:var(--ok);border-color:transparent}
@@ -100,3 +101,23 @@ code{font-family:var(--mono);font-size:.85em;background:var(--paper);border:1px 
 .pager a[rel="prev"]{justify-self:start} .pager a[rel="next"]{justify-self:end}
 .pager a[rel]:hover{border-color:var(--accent)}
 @media (max-width:600px){.pager{grid-template-columns:1fr 1fr}.pager>a:not([rel]){display:none}.pager .muted{display:none}}
+#gs{flex:1 1 200px;max-width:340px;min-width:0}
+#gs input{width:100%;padding:7px 12px;border-radius:99px}
+@media (max-width:700px){#gs{order:3;flex-basis:100%;max-width:none}}
+.nope{font-size:.75rem;padding:3px 8px;border-radius:99px;font-weight:600;color:var(--muted);background:var(--bg);border:1px solid var(--line)}
+.nope:hover{color:var(--deal);border-color:var(--deal)}
+.nope.wide{font-size:.95rem;padding:8px 14px;border-radius:8px;vertical-align:middle}
+.dismissed{opacity:.35}
+tr.isnope td{opacity:.55}
+.btncell{white-space:nowrap;text-align:right}
+.btncell button{margin-left:4px}
+.check{display:flex;align-items:center;gap:6px;font-size:.95rem;color:var(--muted)}
+.check input{width:auto}
+.ico{width:30px;height:30px;padding:0;display:inline-grid;place-items:center;border-radius:99px;font-size:1rem;line-height:1;font-weight:700;color:var(--muted);background:var(--bg);border:1px solid var(--line);cursor:pointer}
+.ico:hover{color:var(--ink);border-color:var(--accent)}
+.opn:hover{color:var(--accent)}
+.own.ico.on{color:var(--ok);background:var(--okbg);border-color:transparent}
+.nope.ico{font-size:.8rem}
+.nope.ico.on{width:auto;padding:0 9px;font-size:.75rem}
+.btncell .ico{margin-left:4px}
+.own.wide svg{vertical-align:-2px;margin-right:4px}
