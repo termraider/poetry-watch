@@ -12,6 +12,9 @@ const LANG = l => !l ? "" : l.toLowerCase().startsWith("es") ? "Spanish" : l.toL
 const apple = id => `https://books.apple.com/us/book/id${id}`;
 const art = (url, size) => url ? url.replace(/\/\d+x\d+(bb)?\.(jpg|png)$/, `/${size}x${size}bb.jpg`) : "";
 
+let MISSING = {}; const gone = id => !!MISSING[id];
+const cur = id => gone(id) ? null : (P[id] || [])[0] ?? null;
+const sortP = id => cur(id) ?? 999;
 let B = {}, P = {}, D = [], H = null, checked = "", since = "";
 
 // ---------- my library ----------
@@ -52,7 +55,8 @@ function tags(id, extra = {}) {
   const b = B[id] || {}, p = P[id];
   const t = [];
   if (extra.ownTag && owned(id)) t.push(`<span class="tag mine">In my library</span>`);
-  if (p && p[0] > 0 && p[0] < 2.99 && p[0] <= p[1]) t.push(`<span class="tag atl">Lowest ever</span>`);
+  if (gone(id)) t.push(`<span class="tag rep" title="Apple's store didn't return this book in the last check">Not on Apple Books</span>`);
+  else if (p && p[0] > 0 && p[0] < 2.99 && p[0] <= p[1]) t.push(`<span class="tag atl">Lowest ever</span>`);
   const L = LANG(b.lang);
   if (L === "Spanish") t.push(`<span class="tag es">Spanish</span>`);
   else if (L && L !== "English") t.push(`<span class="tag">${esc(L)}</span>`);
@@ -63,7 +67,7 @@ function tags(id, extra = {}) {
 }
 function card(id, was, now) {
   const b = B[id] || {poet:"", title:""};
-  now = now ?? (P[id] || [])[0];
+  now = now ?? cur(id);
   return `<a class="card${owned(id) ? " owned" : ""}" href="#/book/${id}">${cover(id)}<div>${ownBtn(id)}
     <div class="poet">${esc(b.poet)}</div><div class="title">${esc(b.title)}</div>
     <div class="price">${was != null ? `<span class="was mono">${money(was)}</span>` : ""}<span class="now mono">${money(now)}</span></div>
@@ -74,8 +78,9 @@ function card(id, was, now) {
 function pageDrops() {
   const days = [...D].sort((a, b) => b.date.localeCompare(a.date));
   const latest = days.find(d => d.drops.length);
-  const under = Object.values(P).filter(p => p[0] < 2.99).length;
-  const atl = Object.values(P).filter(p => p[0] < 2.99 && p[0] <= p[1]).length;
+  const live = Object.keys(P).filter(id => cur(id) != null).map(id => P[id]);
+  const under = live.filter(p => p[0] < 2.99).length;
+  const atl = live.filter(p => p[0] < 2.99 && p[0] <= p[1]).length;
   const today = days[0];
   let html = `<div class="hero"><h1>Poetry ebooks that just got cheap.</h1>
     <p>Every morning Poetry Watch checks ${Object.keys(B).length.toLocaleString()} poetry ebooks on Apple Books and lists the English and Spanish editions that dropped below $2.99.</p>
@@ -146,17 +151,17 @@ function renderBrowse() {
     if (state.sheet && b.sheet !== state.sheet) return false;
     if (state.tab && b.tab !== state.tab) return false;
     if (state.lib && (state.lib === "mine") !== owned(id)) return false;
-    if (state.max) { if (!p) return false; if (state.max === "atl" ? !(p[0] <= p[1]) : state.max === "paid" ? !(p[0] > 0 && p[0] < 2.99) : (state.max === "2.99" ? p[0] >= 2.99 : p[0] > +state.max)) return false; }
+    if (state.max) { if (!p || cur(id) == null) return false; if (state.max === "atl" ? !(p[0] <= p[1]) : state.max === "paid" ? !(p[0] > 0 && p[0] < 2.99) : (state.max === "2.99" ? p[0] >= 2.99 : p[0] > +state.max)) return false; }
     return !q || (b.poet + " " + b.title).toLowerCase().includes(q);
   });
-  const cmp = {price:(a,b) => ((P[a]||[99])[0] - (P[b]||[99])[0]) || B[a].poet.localeCompare(B[b].poet),
+  const cmp = {price:(a,b) => (sortP(a) - sortP(b)) || B[a].poet.localeCompare(B[b].poet),
                poet:(a,b) => B[a].poet.localeCompare(B[b].poet) || B[a].title.localeCompare(B[b].title),
                title:(a,b) => B[a].title.localeCompare(B[b].title)}[state.sort];
   list.sort(cmp);
   const shown = list.slice(0, state.n);
   $("#results").innerHTML = (shown.length ? `<div class="tablebox"><table><thead><tr><th>Poet</th><th>Title</th><th class="num">Price</th><th class="num">Lowest</th><th>Sheet</th><th></th></tr></thead><tbody>${shown.map(id => {
       const b = B[id], p = P[id] || [];
-      return `<tr><td><a href="#/poet/${encodeURIComponent(b.poet)}" style="color:inherit">${esc(b.poet)}</a></td><td><a href="#/book/${id}">${esc(b.title)}</a>${tags(id)}</td><td class="num mono">${money(p[0])}</td><td class="num mono">${money(p[1])}</td><td class="muted" style="white-space:nowrap">${esc(b.sheet)}</td><td>${ownBtn(id)}</td></tr>`;
+      return `<tr><td><a href="#/poet/${encodeURIComponent(b.poet)}" style="color:inherit">${esc(b.poet)}</a></td><td><a href="#/book/${id}">${esc(b.title)}</a>${tags(id)}</td><td class="num mono">${gone(id) ? "—" : money(p[0])}</td><td class="num mono">${money(p[1])}</td><td class="muted" style="white-space:nowrap">${esc(b.sheet)}</td><td>${ownBtn(id)}</td></tr>`;
     }).join("")}</tbody></table></div>` : `<div class="empty">No books match.</div>`) +
     `<p class="muted" style="font-size:.9rem">${list.length.toLocaleString()} ${list.length === 1 ? "book" : "books"}${list.length > shown.length ? `, showing ${shown.length}` : ""}</p>` +
     (list.length > shown.length ? `<div class="more"><button id="more">Show more</button></div>` : "");
@@ -165,13 +170,13 @@ function renderBrowse() {
 
 function pagePoets() {
   const by = {};
-  for (const [id, b] of Object.entries(B)) { const x = by[b.poet] = by[b.poet] || {n:0, low:null, sheet:b.sheet}; x.n++; const p = (P[id]||[])[0]; if (p != null && (x.low == null || p < x.low)) x.low = p; }
+  for (const [id, b] of Object.entries(B)) { const x = by[b.poet] = by[b.poet] || {n:0, low:null, sheet:b.sheet}; x.n++; const p = cur(id); if (p != null && (x.low == null || p < x.low)) x.low = p; }
   const names = Object.keys(by).sort((a, b) => a.split(" ").pop().localeCompare(b.split(" ").pop()) || a.localeCompare(b));
   app.innerHTML = `<div class="hero"><h1>Poets</h1><p>${names.length.toLocaleString()} poets, from living writers to those who died in the early 1900s. The number is the cheapest watched ebook right now.</p></div>
   ${SHEETS.map(s => { const ns = names.filter(n => by[n].sheet === s); return ns.length ? `<section><h2>${s}</h2><div class="poets">${ns.map(n => `<a href="#/poet/${encodeURIComponent(n)}"><span>${esc(n)} <span class="muted">(${by[n].n})</span></span><span class="n mono ${by[n].low < 2.99 ? "now" : "muted"}" style="font-size:.9rem">${money(by[n].low)}</span></a>`).join("")}</div></section>` : ""; }).join("")}`;
 }
 function pagePoet(name) {
-  const ids = Object.keys(B).filter(id => B[id].poet === name).sort((a, b) => ((P[a]||[99])[0] - (P[b]||[99])[0]) || B[a].title.localeCompare(B[b].title));
+  const ids = Object.keys(B).filter(id => B[id].poet === name).sort((a, b) => (sortP(a) - sortP(b)) || B[a].title.localeCompare(B[b].title));
   if (!ids.length) return app.innerHTML = `<p class="pad muted">No books for ${esc(name)}. <a href="#/poets">All poets</a></p>`;
   app.innerHTML = `<p style="margin-top:24px"><a href="#/poets">← All poets</a></p><div class="hero" style="padding-top:8px"><h1>${esc(name)}</h1><p>${esc(B[ids[0]].sheet)} · ${ids.length} watched ${ids.length === 1 ? "ebook" : "ebooks"}</p></div>
     <div class="grid">${ids.map(id => card(id)).join("")}</div>`;
@@ -184,7 +189,7 @@ async function pageBook(id) {
   app.innerHTML = `<div class="book big">${cover(id, true)}<div>
     <a href="#/poet/${encodeURIComponent(b.poet)}">${esc(b.poet)}</a>
     <h1 style="margin-top:4px">${esc(b.title)}</h1>
-    <div class="price" style="margin-top:12px"><span class="now mono" style="font-size:1.6rem">${money(p[0])}</span>${p[0] != null && p[0] <= p[1] ? "" : `<span class="muted">lowest seen ${money(p[1])}${p[2] ? " on " + fmtDate(p[2]) : ""}</span>`}</div>
+    ${gone(id) ? `<div class="empty" style="margin-top:12px">Apple's US store stopped listing this edition on ${fmtDate(MISSING[id])}, so it may have been removed or replaced. Poetry Watch keeps checking in case it comes back. Its last price was ${money(p[0])}.</div>` : `<div class="price" style="margin-top:12px"><span class="now mono" style="font-size:1.6rem">${money(p[0])}</span>${p[0] != null && p[0] <= p[1] ? "" : `<span class="muted">lowest seen ${money(p[1])}${p[2] ? " on " + fmtDate(p[2]) : ""}</span>`}</div>`}
     ${tags(id, {ownTag:1})}
     <dl><dt>Sheet</dt><dd>${esc(b.sheet)}${b.tab === "Reprint" ? " · reprint list" : ""}</dd>${b.pub ? `<dt>Publisher</dt><dd>${esc(b.pub)}</dd>` : ""}${b.lang ? `<dt>Language</dt><dd>${esc(LANG(b.lang))}</dd>` : ""}${b.year ? `<dt>Released</dt><dd>${esc(b.year)}</dd>` : ""}<dt>Checked</dt><dd>${fmtDate(checked)}</dd></dl>
     <a href="${apple(id)}" target="_blank" rel="noopener"><button class="primary">Open in Apple Books</button></a> ${ownBtn(id, true)}
@@ -203,7 +208,8 @@ function chart(pts, now) {
   const x = d => L + (t(d) - t0) / (t1 - t0) * (W - L - R), y = v => T + (1 - v / max) * (Ht - T - Bm);
   let path = `M${x(series[0][0])},${y(series[0][1])}`;
   for (let i = 1; i < series.length; i++) path += `H${x(series[i][0])}V${y(series[i][1])}`;
-  const ticks = [0, 2.99, Math.round(max / 1.15)].filter((v, i, a) => a.indexOf(v) === i);
+  const top = Math.ceil(max / 1.15);
+  const ticks = [0, 2.99].concat(top > 3.5 ? [top] : []);
   return `<svg viewBox="0 0 ${W} ${Ht}" role="img" aria-label="Price history">
     ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" ${v === 2.99 ? 'stroke-dasharray="4 4"' : ""}/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)" font-family="IBM Plex Mono,monospace">$${v.toFixed(2)}</text>`).join("")}
     <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
@@ -271,6 +277,7 @@ Promise.all([...["books", "prices", "drops"].map(f => fetch(`data/${f}.json`, {c
              fetch("data/library.json", {cache:"no-cache"}).then(r => r.ok ? r.json() : {}).catch(() => ({}))])
   .then(([b, p, d, lib]) => {
     REPO_LIB = Array.isArray(lib) ? Object.fromEntries(lib.map(id => [String(id), "repo"])) : (lib || {});
+    MISSING = p.missing || {};
     B = b; const c = $("#libcount"); if (c) c.textContent = ownedIds().length || ""; P = p.books; D = d.history; checked = p.checked; since = p.since || (D[0] && D[0].date) || checked;
     $("#checked").textContent = fmtDate(checked);
     addEventListener("hashchange", route); route();

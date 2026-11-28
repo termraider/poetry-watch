@@ -86,6 +86,15 @@ def main():
     if len(found) < len(ids) * 0.5:
         sys.exit("Too few results from Apple; not saving anything this run.")
 
+    # Books Apple's US store didn't return are marked missing (with the first date), and cleared when they come back
+    missing = prices.setdefault("missing", {})
+    for i in ids:
+        if i in found:
+            missing.pop(i, None)
+        else:
+            missing.setdefault(i, today)
+    print(f"{len(missing)} books not on the US store right now.")
+
     candidates = []
     for i, x in found.items():
         new = float(x["price"])
@@ -191,4 +200,3 @@ def notify(todays, prices, today):
 
 if __name__ == "__main__":
     main()
-
