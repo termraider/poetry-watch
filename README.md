@@ -1,0 +1,19 @@
+# Poetry Watch
+
+A daily price tracker for 4,000+ poetry ebooks on Apple Books, built the same way as splitsbot.com.
+
+- `scripts/check.py` runs every morning from `.github/workflows/check.yml`. It asks Apple's public lookup API for every watched book, updates `data/`, and sends an ntfy push when English or Spanish editions drop below $2.99.
+- `index.html` + `app.js` + `style.css` make up the site, served by GitHub Pages from `main`. It only reads `data/*.json`, so a new check never needs a deploy.
+- To start a check by hand: **Actions → Daily price check → Run workflow** (set force = 1 to check again on the same day).
+
+## Data
+| file | contents |
+|---|---|
+| `data/books.json` | the watchlist: `{appleId: {poet, title, sheet, tab, art, lang, pub, year}}` |
+| `data/prices.json` | `{checked, since, books: {appleId: [price, lowest, lowestDate]}}` |
+| `data/history.json` | price changes: `{appleId: [[date, price], …]}` |
+| `data/drops.json` | `{history: [{date, drops: [[poet, title, was, now, sheet, appleId, lang, publisher], …]}]}` |
+
+To add or remove books, edit `data/books.json` (the key is the Apple Books ID from the book's URL).
+
+Secrets: `NTFY_TOPIC` (the ntfy.sh topic for phone pushes).

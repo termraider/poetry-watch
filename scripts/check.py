@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Daily Apple Books price check for the poetry watchlist.
+
+Reads data/books.json (the watchlist), asks Apple's public lookup API for every
+price, and updates data/prices.json, data/history.json and data/drops.json.
+A "drop" is a book that goes below $2.99 after being at $2.99 or more (or never
+priced before) in an English or Spanish edition. Drops get a phone push via
+ntfy when the NTFY_TOPIC environment variable is set. Standard library only.
+"""
+import json, os, re, sys, time, datetime, urllib.request, urllib.parse, html
+from concurrent.futures import ThreadPoolExecutor
+from zoneinfo import ZoneInfo
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, "data")
+THRESHOLD = 2.99
+SITE = os.environ.get("SITE_URL", "https://termraider.github.io/poetry-watch/")
+UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"}
+REPRINT_HINTS = ["public domain", "cheapest books", "gaeditori", "guru's press", "l'aleph", "classic books library",
+                 "digicat", "e-artnow", "musaicum", "good press", "bauer books", "anboco", "delphi classics",
+                 "independently published", "createspace", "the history of", "word wise", "dreamscape media"]
+
+
+def load(name):
+    with open(os.path.join(DATA, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save(name, obj):
+    with open(os.path.join(DATA, name), "w", encoding="utf-8") as f:
+        json.dump(obj, f, separators=(",", ":"), ensure_ascii=False)
+
+
+def get(url, tries=3, as_json=True):
+    for t in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
+                body = r.read().decode("utf-8", "replace")
+            return json.loads(body) if as_json else body
+        except Exception as e:  # rate limits and blips: back off and retry
+            err = e
+            time.sleep(3 * (t + 1))
+    print(f"  gave up on {url[:90]}…: {err}", file=sys.stderr)
+    return None
+
+
+def lookup(ids):
+    """Returns {id: result} for a batch of up to 150 IDs."""
+    j = get("https://itunes.apple.com/lookup?country=us&id=" + ",".join(ids))
+    out = {}
+    for x in (j or {}).get("results", []):
+        if x.get("trackId") and x.get("price") is not None:
+            out[str(x["trackId"])] = x
+    return out
+
+
+def page_info(book_id):
+    """Language and publisher from the Apple Books web page (cached in books.json)."""
+    h = get(f"https://books.apple.com/us/book/id{book_id}", as_json=False) or ""
+    lang = re.search(r'"inLanguage":"([^"]*)"', h)
+    pub = re.search(r'"publisher":"([^"]*)"', h)
+    dec = lambda m: html.unescape(json.loads('"' + m.group(1) + '"')) if m else ""
+    return dec(lang), dec(pub)
+
+
+def likely_reprint(pub):
+    p = (pub or "").lower()
+    return any(k in p for k in REPRINT_HINTS)
+
+
+def main():
+    today = datetime.datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+    books, prices, hist, drops = load("books.json"), load("prices.json"), load("history.json"), load("drops.json")
+    force = os.environ.get("FORCE") == "1"
+    if prices.get("checked") == today and not force:
+        print("Already checked today; nothing to do.")
+        return
+
+    ids = sorted(books, key=int)
+    batches = [ids[i:i + 150] for i in range(0, len(ids), 150)]
+    found = {}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for part in ex.map(lookup, batches):
+            found.update(part)
+    print(f"Apple returned {len(found)} of {len(ids)} books.")
+    if len(found) < len(ids) * 0.5:
+        sys.exit("Too few results from Apple; not saving anything this run.")
+
+    candidates = []
+    for i, x in found.items():
+        new = float(x["price"])
+        m = books[i]
+        art = x.get("artworkUrl100")
+        if art and m.get("art") != art:
+            m["art"] = art
+        if x.get("releaseDate") and not m.get("year"):
+            m["year"] = x["releaseDate"][:4]
+        old = prices["books"].get(i)
+        old_p = old[0] if old else None
+        if new < THRESHOLD and (old_p is None or old_p >= THRESHOLD):
+            candidates.append(i)
+        if old is None:
+            prices["books"][i] = [new, new, today]
+        else:
+            old[0] = new
+            if old[1] is None or new < old[1]:
+                old[1], old[2] = new, today
+        h = hist.setdefault(i, [])
+        if not h or h[-1][1] != new:
+            h.append([today, new])
+
+    # Language and publisher for candidates (fetched once per book, then cached)
+    need = [i for i in candidates if not books[i].get("lang")]
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for i, (lang, pub) in zip(need, ex.map(page_info, need)):
+            if lang:
+                books[i]["lang"] = lang
+            if pub:
+                books[i]["pub"] = pub
+
+    todays = []
+    for i in candidates:
+        m = books[i]
+        lang = (m.get("lang") or "").lower()
+        if lang and not (lang.startswith("en") or lang.startswith("es")):
+            continue
+        prev = [p for d, p in hist.get(i, [])[:-1]]
+        was = prev[-1] if prev else None
+        todays.append([m["poet"], m["title"], was, prices["books"][i][0], m["sheet"], i, m.get("lang", ""), m.get("pub", "")])
+    todays.sort(key=lambda r: (r[4], r[0], r[1]))
+
+    drops["history"] = [d for d in drops["history"] if d["date"] != today] + [{"date": today, "drops": todays}]
+    prices["checked"] = today
+    save("books.json", books); save("prices.json", prices); save("history.json", hist); save("drops.json", drops)
+    write_feed(drops, books)
+    print(f"{len(candidates)} candidates, {len(todays)} English/Spanish drops.")
+    notify(todays, prices, today)
+
+
+def write_feed(drops, books):
+    items = []
+    for day in sorted(drops["history"], key=lambda d: d["date"], reverse=True)[:30]:
+        for r in day["drops"]:
+            poet, title, was, now, sheet, i = r[:6]
+            pub = r[7] if len(r) > 7 else ""
+            esc = lambda s: html.escape(str(s or ""))
+            desc = f"${now:.2f}" + (f" (was ${was:.2f})" if was else "") + f" · {sheet}" + (f" · {pub}" if pub else "")
+            items.append(f"<item><title>{esc(poet)} — {esc(title)}: ${now:.2f}</title>"
+                         f"<link>https://books.apple.com/us/book/id{i}</link><guid isPermaLink=\"false\">{i}-{day['date']}</guid>"
+                         f"<pubDate>{datetime.datetime.fromisoformat(day['date']).strftime('%a, %d %b %Y 12:00:00 -0500')}</pubDate>"
+                         f"<description>{esc(desc)}</description></item>")
+    xml = ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Poetry Watch drops</title>'
+           f"<link>{SITE}</link><description>Poetry ebooks on Apple Books that just dropped below $2.99.</description>"
+           + "".join(items) + "</channel></rss>")
+    with open(os.path.join(ROOT, "feed.xml"), "w", encoding="utf-8") as f:
+        f.write(xml)
+
+
+def notify(todays, prices, today):
+    topic = os.environ.get("NTFY_TOPIC")
+    if not topic or not todays:
+        return
+    lines = []
+    for r in todays[:25]:
+        atl = prices["books"][r[5]][1]
+        tag = " · ATL" if r[3] <= atl else ""
+        rep = " · reprint?" if likely_reprint(r[7] if len(r) > 7 else "") else ""
+        lines.append(f"{r[0]} — {r[1]}: ${r[3]:.2f}{tag}{rep}")
+    if len(todays) > 25:
+        lines.append(f"…and {len(todays) - 25} more on the site")
+    title = f"{len(todays)} poetry {'drop' if len(todays) == 1 else 'drops'} below $2.99"
+    req = urllib.request.Request("https://ntfy.sh/" + urllib.parse.quote(topic), data="\n".join(lines).encode(),
+                                 headers={"Title": title, "Click": SITE + "#/day/" + today, "Tags": "books"})
+    try:
+        urllib.request.urlopen(req, timeout=20)
+        print("Sent ntfy push.")
+    except Exception as e:
+        print("ntfy push failed:", e, file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
