@@ -129,6 +129,11 @@ def main():
         todays.append([m["poet"], m["title"], was, prices["books"][i][0], m["sheet"], i, m.get("lang", ""), m.get("pub", "")])
     todays.sort(key=lambda r: (r[4], r[0], r[1]))
 
+    # A second run on the same day (force) keeps the drops already found today and adds any new ones
+    earlier = next((d["drops"] for d in drops["history"] if d["date"] == today), [])
+    seen = {r[5] for r in earlier}
+    todays = earlier + [r for r in todays if r[5] not in seen]
+    todays.sort(key=lambda r: (r[4], r[0], r[1]))
     drops["history"] = [d for d in drops["history"] if d["date"] != today] + [{"date": today, "drops": todays}]
     prices["checked"] = today
     save("books.json", books); save("prices.json", prices); save("history.json", hist); save("drops.json", drops)
