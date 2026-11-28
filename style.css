@@ -94,4 +94,9 @@ td.num,th.num{text-align:right;white-space:nowrap}
 button.link{background:none;border:0;padding:0;color:var(--accent);font-weight:600;font-size:.9rem;text-decoration:underline;text-underline-offset:2px}
 .btnlike{font-size:.95rem;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);font-weight:600;cursor:pointer}
 code{font-family:var(--mono);font-size:.85em;background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:0 4px}
-
+.pager{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;margin:24px 0 8px;font-weight:600}
+.pager a{text-decoration:none;color:var(--ink)}
+.pager a[rel="prev"],.pager a[rel="next"]{padding:8px 12px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
+.pager a[rel="prev"]{justify-self:start} .pager a[rel="next"]{justify-self:end}
+.pager a[rel]:hover{border-color:var(--accent)}
+@media (max-width:600px){.pager{grid-template-columns:1fr 1fr}.pager>a:not([rel]){display:none}.pager .muted{display:none}}

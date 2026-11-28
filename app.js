@@ -105,8 +105,17 @@ function daySection(day, isTop) {
 function pageDay(date) {
   const day = D.find(d => d.date === date);
   if (!day) return app.innerHTML = `<p class="pad muted">No check on ${esc(date)}. <a href="#/">Back to drops</a></p>`;
-  app.innerHTML = `<p style="margin-top:24px"><a href="#/">← All drops</a></p>` +
-    (day.drops.length ? daySection(day, false) : `<section><h2>${longDate(day.date)}</h2><div class="empty">No new drops that day.</div></section>`);
+  const days = [...D].sort((a, b) => a.date.localeCompare(b.date));
+  const i = days.findIndex(d => d.date === date), prev = days[i - 1], next = days[i + 1];
+  const shortDay = d => new Date(d.date + "T12:00:00").toLocaleDateString("en-US", {weekday:"short", month:"short", day:"numeric"});
+  const count = d => d.drops.length ? `${d.drops.length} ${d.drops.length === 1 ? "drop" : "drops"}` : "no drops";
+  const pager = `<nav class="pager" aria-label="Other days">
+    ${prev ? `<a href="#/day/${prev.date}" rel="prev">← ${shortDay(prev)} <span class="muted">· ${count(prev)}</span></a>` : `<span></span>`}
+    <a href="#/" class="muted">All drops</a>
+    ${next ? `<a href="#/day/${next.date}" rel="next">${shortDay(next)} <span class="muted">· ${count(next)}</span> →</a>` : `<span></span>`}</nav>`;
+  app.innerHTML = pager +
+    (day.drops.length ? daySection(day, false) : `<section><h2>${longDate(day.date)}</h2><div class="empty">No new drops that day.</div></section>`) +
+    (day.drops.length > 8 ? pager : "");
   wireHide();
 }
 
@@ -265,6 +274,10 @@ Promise.all([...["books", "prices", "drops"].map(f => fetch(`data/${f}.json`, {c
     B = b; const c = $("#libcount"); if (c) c.textContent = ownedIds().length || ""; P = p.books; D = d.history; checked = p.checked; since = p.since || (D[0] && D[0].date) || checked;
     $("#checked").textContent = fmtDate(checked);
     addEventListener("hashchange", route); route();
+    addEventListener("keydown", e => {
+      if (e.target.closest("input,select,textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+      const a = e.key === "ArrowLeft" ? $('a[rel="prev"]') : e.key === "ArrowRight" ? $('a[rel="next"]') : null;
+      if (a) location.hash = a.getAttribute("href");
+    });
   })
   .catch(() => { app.innerHTML = `<p class="pad muted">The price data didn't load. Reload the page to try again.</p>`; });
-
