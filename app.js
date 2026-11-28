@@ -14,6 +14,35 @@ const art = (url, size) => url ? url.replace(/\/\d+x\d+(bb)?\.(jpg|png)$/, `/${s
 
 let B = {}, P = {}, D = [], H = null, checked = "", since = "";
 
+// ---------- my library ----------
+// Books you own. Saved in this browser (pw_lib: {appleId: "YYYY-MM-DD" | 0 for removed}) on top of the
+// optional data/library.json in the repo, which also keeps owned books out of the phone alerts.
+let REPO_LIB = {}, LIB = {};
+const store = {get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+               set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }};
+LIB = store.get("pw_lib", {});
+const owned = id => LIB[id] === 0 ? false : !!(LIB[id] || REPO_LIB[id]);
+const ownedIds = () => Object.keys(B).filter(owned);
+function toggleOwn(id) {
+  if (owned(id)) LIB[id] = 0; else LIB[id] = new Date().toISOString().slice(0, 10);
+  store.set("pw_lib", LIB);
+  document.querySelectorAll(`[data-own="${id}"]`).forEach(paintOwn);
+  const n = $("#libcount"); if (n) n.textContent = ownedIds().length || "";
+}
+function paintOwn(el) {
+  const on = owned(el.dataset.own);
+  el.classList.toggle("on", on);
+  el.setAttribute("aria-pressed", on);
+  el.innerHTML = el.classList.contains("wide") ? (on ? "✓ In my library" : "+ Add to my library") : (on ? "✓ Owned" : "+ Own");
+  el.title = on ? "In your library. Click to remove." : "Mark as in your library";
+  const c = el.closest(".card"); if (c) c.classList.toggle("owned", on);
+}
+const ownBtn = (id, wide) => `<button class="own${wide ? " wide" : ""}${owned(id) ? " on" : ""}" data-own="${id}" aria-pressed="${owned(id)}">${wide ? (owned(id) ? "✓ In my library" : "+ Add to my library") : (owned(id) ? "✓ Owned" : "+ Own")}</button>`;
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-own]");
+  if (b) { e.preventDefault(); e.stopPropagation(); toggleOwn(b.dataset.own); }
+}, true);
+
 function cover(id, big) {
   const b = B[id] || {};
   return b.art ? `<img class="cover" loading="lazy" alt="" src="${esc(art(b.art, big ? 400 : 200))}">`
@@ -22,6 +51,7 @@ function cover(id, big) {
 function tags(id, extra = {}) {
   const b = B[id] || {}, p = P[id];
   const t = [];
+  if (extra.ownTag && owned(id)) t.push(`<span class="tag mine">In my library</span>`);
   if (p && p[0] > 0 && p[0] < 2.99 && p[0] <= p[1]) t.push(`<span class="tag atl">Lowest ever</span>`);
   const L = LANG(b.lang);
   if (L === "Spanish") t.push(`<span class="tag es">Spanish</span>`);
@@ -34,7 +64,7 @@ function tags(id, extra = {}) {
 function card(id, was, now) {
   const b = B[id] || {poet:"", title:""};
   now = now ?? (P[id] || [])[0];
-  return `<a class="card" href="#/book/${id}">${cover(id)}<div>
+  return `<a class="card${owned(id) ? " owned" : ""}" href="#/book/${id}">${cover(id)}<div>${ownBtn(id)}
     <div class="poet">${esc(b.poet)}</div><div class="title">${esc(b.title)}</div>
     <div class="price">${was != null ? `<span class="was mono">${money(was)}</span>` : ""}<span class="now mono">${money(now)}</span></div>
     ${tags(id, {sheet:1})}${b.pub ? `<div class="poet" style="margin-top:4px">${esc(b.pub)}</div>` : ""}</div></a>`;
@@ -60,13 +90,16 @@ function pageDrops() {
   const rest = days.slice(1);
   if (rest.length) html += `<section><h2>Earlier checks</h2><div class="daylist">${rest.map(d =>
     `<a href="#/day/${d.date}"><span>${longDate(d.date)}, ${d.date.slice(0,4)}</span><span class="muted mono">${d.drops.length ? d.drops.length + (d.drops.length === 1 ? " drop" : " drops") : "no drops"}</span></a>`).join("")}</div></section>`;
-  app.innerHTML = html;
+  app.innerHTML = html; wireHide();
 }
 function daySection(day, isTop) {
   const groups = {};
-  day.drops.forEach(r => (groups[r[4]] = groups[r[4]] || []).push(r));
+  const hide = store.get("pw_hide_owned", true);
+  const mine = day.drops.filter(r => owned(r[5])).length;
+  day.drops.filter(r => !(hide && owned(r[5]))).forEach(r => (groups[r[4]] = groups[r[4]] || []).push(r));
   const order = SHEETS.filter(s => groups[s]).concat(Object.keys(groups).filter(s => !SHEETS.includes(s)));
-  return `<section><div class="daytitle"><h2 style="margin:0">${isTop ? "Today's drops" : longDate(day.date)}</h2><span class="mono">${fmtDate(day.date)} · ${day.drops.length} ${day.drops.length === 1 ? "book" : "books"}</span></div>
+  return `<section><div class="daytitle"><h2 style="margin:0">${isTop ? "Today's drops" : longDate(day.date)}</h2><span class="mono">${fmtDate(day.date)} · ${day.drops.length} ${day.drops.length === 1 ? "book" : "books"}</span>${mine ? `<button class="link" id="hideowned">${hide ? `Show ${mine} I own` : `Hide ${mine} I own`}</button>` : ""}</div>
+    ${!Object.keys(groups).length ? `<div class="empty">You own every book that dropped that day.</div>` : ""}
     ${order.map(s => `<h3 style="font-size:1.05rem;margin:18px 0 10px" class="muted">${esc(s)}</h3><div class="grid">${groups[s].map(r => card(r[5], r[2], r[3])).join("")}</div>`).join("")}</section>`;
 }
 function pageDay(date) {
@@ -74,9 +107,15 @@ function pageDay(date) {
   if (!day) return app.innerHTML = `<p class="pad muted">No check on ${esc(date)}. <a href="#/">Back to drops</a></p>`;
   app.innerHTML = `<p style="margin-top:24px"><a href="#/">← All drops</a></p>` +
     (day.drops.length ? daySection(day, false) : `<section><h2>${longDate(day.date)}</h2><div class="empty">No new drops that day.</div></section>`);
+  wireHide();
 }
 
-const state = {q:"", sheet:"", max:"paid", tab:"", sort:"price", n:60};
+function wireHide() {
+  const b = $("#hideowned");
+  if (b) b.onclick = () => { store.set("pw_hide_owned", !store.get("pw_hide_owned", true)); route(true); };
+}
+
+const state = {q:"", lib:"", sheet:"", max:"paid", tab:"", sort:"price", n:60};
 function pageBrowse(params) {
   Object.assign(state, params);
   app.innerHTML = `<div class="hero"><h1>Browse the watchlist</h1><p>All ${Object.keys(B).length.toLocaleString()} watched books with today's Apple Books price and the lowest price seen since ${fmtDate(since)}.</p></div>
@@ -85,9 +124,10 @@ function pageBrowse(params) {
     <select id="sheet" aria-label="Sheet"><option value="">All poets</option>${SHEETS.map(s => `<option ${s === state.sheet ? "selected" : ""}>${s}</option>`).join("")}</select>
     <select id="max" aria-label="Price">${[["","Any price"],["paid","$0.99–$2.98 (not free)"],["0.99","$0.99 or less"],["2.99","Under $2.99"],["4.99","$4.99 or less"],["atl","At lowest ever"]].map(([v,l]) => `<option value="${v}" ${v === state.max ? "selected" : ""}>${l}</option>`).join("")}</select>
     <select id="tab" aria-label="Edition"><option value="">All editions</option><option value="Books" ${state.tab === "Books" ? "selected" : ""}>Main list</option><option value="Reprint" ${state.tab === "Reprint" ? "selected" : ""}>Reprint list</option></select>
+    <select id="lib" aria-label="Library">${[["","Owned or not"],["not","Not in my library"],["mine","In my library"]].map(([v,l]) => `<option value="${v}" ${v === state.lib ? "selected" : ""}>${l}</option>`).join("")}</select>
     <select id="sort" aria-label="Sort">${[["price","Cheapest first"],["poet","Poet A–Z"],["title","Title A–Z"]].map(([v,l]) => `<option value="${v}" ${v === state.sort ? "selected" : ""}>${l}</option>`).join("")}</select>
   </div><div id="results"></div>`;
-  ["q","sheet","max","tab","sort"].forEach(k => $("#" + k).addEventListener("input", e => { state[k] = e.target.value; state.n = 60; renderBrowse(); }));
+  ["q","sheet","max","tab","lib","sort"].forEach(k => $("#" + k).addEventListener("input", e => { state[k] = e.target.value; state.n = 60; renderBrowse(); }));
   renderBrowse();
 }
 function renderBrowse() {
@@ -96,6 +136,7 @@ function renderBrowse() {
     const b = B[id], p = P[id];
     if (state.sheet && b.sheet !== state.sheet) return false;
     if (state.tab && b.tab !== state.tab) return false;
+    if (state.lib && (state.lib === "mine") !== owned(id)) return false;
     if (state.max) { if (!p) return false; if (state.max === "atl" ? !(p[0] <= p[1]) : state.max === "paid" ? !(p[0] > 0 && p[0] < 2.99) : (state.max === "2.99" ? p[0] >= 2.99 : p[0] > +state.max)) return false; }
     return !q || (b.poet + " " + b.title).toLowerCase().includes(q);
   });
@@ -104,9 +145,9 @@ function renderBrowse() {
                title:(a,b) => B[a].title.localeCompare(B[b].title)}[state.sort];
   list.sort(cmp);
   const shown = list.slice(0, state.n);
-  $("#results").innerHTML = (shown.length ? `<div class="tablebox"><table><thead><tr><th>Poet</th><th>Title</th><th class="num">Price</th><th class="num">Lowest</th><th>Sheet</th></tr></thead><tbody>${shown.map(id => {
+  $("#results").innerHTML = (shown.length ? `<div class="tablebox"><table><thead><tr><th>Poet</th><th>Title</th><th class="num">Price</th><th class="num">Lowest</th><th>Sheet</th><th></th></tr></thead><tbody>${shown.map(id => {
       const b = B[id], p = P[id] || [];
-      return `<tr><td><a href="#/poet/${encodeURIComponent(b.poet)}" style="color:inherit">${esc(b.poet)}</a></td><td><a href="#/book/${id}">${esc(b.title)}</a>${tags(id)}</td><td class="num mono">${money(p[0])}</td><td class="num mono">${money(p[1])}</td><td class="muted" style="white-space:nowrap">${esc(b.sheet)}</td></tr>`;
+      return `<tr><td><a href="#/poet/${encodeURIComponent(b.poet)}" style="color:inherit">${esc(b.poet)}</a></td><td><a href="#/book/${id}">${esc(b.title)}</a>${tags(id)}</td><td class="num mono">${money(p[0])}</td><td class="num mono">${money(p[1])}</td><td class="muted" style="white-space:nowrap">${esc(b.sheet)}</td><td>${ownBtn(id)}</td></tr>`;
     }).join("")}</tbody></table></div>` : `<div class="empty">No books match.</div>`) +
     `<p class="muted" style="font-size:.9rem">${list.length.toLocaleString()} ${list.length === 1 ? "book" : "books"}${list.length > shown.length ? `, showing ${shown.length}` : ""}</p>` +
     (list.length > shown.length ? `<div class="more"><button id="more">Show more</button></div>` : "");
@@ -135,9 +176,9 @@ async function pageBook(id) {
     <a href="#/poet/${encodeURIComponent(b.poet)}">${esc(b.poet)}</a>
     <h1 style="margin-top:4px">${esc(b.title)}</h1>
     <div class="price" style="margin-top:12px"><span class="now mono" style="font-size:1.6rem">${money(p[0])}</span>${p[0] != null && p[0] <= p[1] ? "" : `<span class="muted">lowest seen ${money(p[1])}${p[2] ? " on " + fmtDate(p[2]) : ""}</span>`}</div>
-    ${tags(id)}
+    ${tags(id, {ownTag:1})}
     <dl><dt>Sheet</dt><dd>${esc(b.sheet)}${b.tab === "Reprint" ? " · reprint list" : ""}</dd>${b.pub ? `<dt>Publisher</dt><dd>${esc(b.pub)}</dd>` : ""}${b.lang ? `<dt>Language</dt><dd>${esc(LANG(b.lang))}</dd>` : ""}${b.year ? `<dt>Released</dt><dd>${esc(b.year)}</dd>` : ""}<dt>Checked</dt><dd>${fmtDate(checked)}</dd></dl>
-    <a href="${apple(id)}" target="_blank" rel="noopener"><button class="primary">Open in Apple Books</button></a>
+    <a href="${apple(id)}" target="_blank" rel="noopener"><button class="primary">Open in Apple Books</button></a> ${ownBtn(id, true)}
   </div></div><section><h2>Price history</h2><div class="chart" id="chart"><p class="muted">Loading history…</p></div></section>`;
   if (!H) H = await fetch("data/history.json").then(r => r.json()).catch(() => ({}));
   const el = $("#chart"); if (el) el.innerHTML = chart(H[id] || [], p[0]);
@@ -163,6 +204,36 @@ function chart(pts, now) {
     <p class="muted" style="font-size:.85rem;margin:6px 0 0">Each dot is a price change Poetry Watch saw. The dashed line is $2.99.</p>`;
 }
 
+function pageLibrary() {
+  const ids = ownedIds().sort((a, b) => B[a].poet.localeCompare(B[b].poet) || B[a].title.localeCompare(B[b].title));
+  const local = Object.keys(LIB).filter(id => LIB[id] && !REPO_LIB[id]).length;
+  app.innerHTML = `<div class="hero"><h1>My library</h1>
+    <p>${ids.length ? `${ids.length} ${ids.length === 1 ? "book" : "books"} you own.` : "Nothing here yet."} Tap <b>+ Own</b> on any book to add it. Books you own are hidden from the drops list (you can show them again there).</p>
+    <div class="controls">
+      <button id="exp">Download library.json</button>
+      <label class="btnlike">Import library.json<input id="imp" type="file" accept="application/json,.json" hidden></label>
+    </div>
+    <p class="muted" style="font-size:.9rem">Your library is saved in this browser${local ? ` (${local} ${local === 1 ? "book isn't" : "books aren't"} in the repo yet)` : ""}. To keep owned books out of your phone alerts and see them on every device, download <code>library.json</code> and put it in the repo's <code>data</code> folder. Import moves a library between browsers.</p></div>
+    ${ids.length ? `<div class="grid">${ids.map(id => card(id)).join("")}</div>` : `<div class="empty">Search on the <a href="#/browse">Browse</a> page, then tap <b>+ Own</b> on the books you have.</div>`}`;
+  $("#exp").onclick = () => {
+    const out = {}; ownedIds().forEach(id => out[id] = LIB[id] || REPO_LIB[id] || checked);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 0)], {type:"application/json"}));
+    a.download = "library.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $("#imp").onchange = async e => {
+    try {
+      const j = JSON.parse(await e.target.files[0].text());
+      const list = Array.isArray(j) ? j : Object.keys(j);
+      let n = 0; list.map(String).forEach(id => { if (B[id] && !owned(id)) { LIB[id] = (j[id] && typeof j[id] === "string") ? j[id] : checked; n++; } });
+      store.set("pw_lib", LIB); pageLibrary();
+      const c = $("#libcount"); if (c) c.textContent = ownedIds().length || "";
+      alertLine(`Added ${n} ${n === 1 ? "book" : "books"}.`);
+    } catch { alertLine("That file isn't a library.json."); }
+  };
+}
+function alertLine(msg) { const p = document.createElement("p"); p.className = "empty"; p.textContent = msg; $(".hero").appendChild(p); }
+
 function pageAbout() {
   app.innerHTML = `<div class="hero prose"><h1>How Poetry Watch works</h1>
   <p>Poetry Watch follows ${Object.keys(B).length.toLocaleString()} poetry ebooks on the US Apple Books store. The poets are grouped into four lists: living poets, and poets who died in 1990–2026, 1950–1989 and 1900–1949.</p>
@@ -173,12 +244,13 @@ function pageAbout() {
 }
 
 // ---------- router ----------
-function route() {
+function route(keepScroll) {
   const h = decodeURIComponent(location.hash.slice(2));
   const [page, ...rest] = h.split("/"); const arg = rest.join("/");
   document.querySelectorAll("nav a[data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === ({"":"drops", day:"drops", book:"", poet:"poets"}[page] ?? page)));
-  window.scrollTo(0, 0);
+  if (keepScroll !== true) window.scrollTo(0, 0);
   if (page === "browse") pageBrowse({});
+  else if (page === "library") pageLibrary();
   else if (page === "poets") pagePoets();
   else if (page === "poet") pagePoet(arg);
   else if (page === "book") pageBook(arg);
@@ -186,10 +258,13 @@ function route() {
   else if (page === "about") pageAbout();
   else pageDrops();
 }
-Promise.all(["books", "prices", "drops"].map(f => fetch(`data/${f}.json`, {cache:"no-cache"}).then(r => r.json())))
-  .then(([b, p, d]) => {
-    B = b; P = p.books; D = d.history; checked = p.checked; since = p.since || (D[0] && D[0].date) || checked;
+Promise.all([...["books", "prices", "drops"].map(f => fetch(`data/${f}.json`, {cache:"no-cache"}).then(r => r.json())),
+             fetch("data/library.json", {cache:"no-cache"}).then(r => r.ok ? r.json() : {}).catch(() => ({}))])
+  .then(([b, p, d, lib]) => {
+    REPO_LIB = Array.isArray(lib) ? Object.fromEntries(lib.map(id => [String(id), "repo"])) : (lib || {});
+    B = b; const c = $("#libcount"); if (c) c.textContent = ownedIds().length || ""; P = p.books; D = d.history; checked = p.checked; since = p.since || (D[0] && D[0].date) || checked;
     $("#checked").textContent = fmtDate(checked);
     addEventListener("hashchange", route); route();
   })
   .catch(() => { app.innerHTML = `<p class="pad muted">The price data didn't load. Reload the page to try again.</p>`; });
+

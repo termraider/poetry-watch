@@ -163,6 +163,12 @@ def write_feed(drops, books):
 
 def notify(todays, prices, today):
     topic = os.environ.get("NTFY_TOPIC")
+    try:  # books in data/library.json are already owned, so they're left out of the push
+        lib = load("library.json")
+        lib = {str(i) for i in (lib if isinstance(lib, list) else lib.keys())}
+    except (OSError, ValueError):
+        lib = set()
+    todays = [r for r in todays if r[5] not in lib]
     if not topic or not todays:
         return
     lines = []
@@ -185,3 +191,4 @@ def notify(todays, prices, today):
 
 if __name__ == "__main__":
     main()
+

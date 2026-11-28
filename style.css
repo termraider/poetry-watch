@@ -80,3 +80,18 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .prose{max-width:680px} .prose p,.prose li{color:var(--ink)}
 .foot{color:var(--muted);font-size:.85rem;padding-top:24px;padding-bottom:40px;border-top:1px solid var(--line);margin-top:40px}
 .empty{color:var(--muted);padding:14px;background:var(--paper);border:1px dashed var(--line);border-radius:10px}
+.own{font-size:.75rem;padding:3px 9px;border-radius:99px;font-weight:600;color:var(--muted);background:var(--bg);border:1px solid var(--line);white-space:nowrap}
+.own:hover{color:var(--ink);border-color:var(--accent)}
+.own.on{color:var(--ok);background:var(--okbg);border-color:transparent}
+.own.wide{font-size:.95rem;padding:8px 14px;border-radius:8px;vertical-align:middle}
+.card{position:relative}
+.card .own{position:absolute;top:10px;right:10px}
+.card .own + .poet{padding-right:64px}
+.card.owned{opacity:.72}
+.card.owned:hover{opacity:1}
+.tag.mine{background:var(--okbg);color:var(--ok);border-color:transparent}
+.count:not(:empty){display:inline-block;min-width:18px;padding:0 5px;margin-left:2px;border-radius:99px;background:var(--okbg);color:var(--ok);font-size:.72rem;text-align:center}
+button.link{background:none;border:0;padding:0;color:var(--accent);font-weight:600;font-size:.9rem;text-decoration:underline;text-underline-offset:2px}
+.btnlike{font-size:.95rem;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);font-weight:600;cursor:pointer}
+code{font-family:var(--mono);font-size:.85em;background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+
