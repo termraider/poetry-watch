@@ -6,6 +6,10 @@ price, and updates data/prices.json, data/history.json and data/drops.json.
 A "drop" is a book that goes below $2.99 after being at $2.99 or more (or never
 priced before) in an English or Spanish edition. Drops get a phone push via
 ntfy when the NTFY_TOPIC environment variable is set. Standard library only.
+
+Apple answers from more than one data center, and for a few books they give different
+prices for days at a time (one keeps an old sale price). So every book is read from two
+data centers, and a price only counts when they agree. See read_prices() and settle().
 """
 import json, os, re, sys, time, datetime, urllib.request, urllib.parse, html
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +18,7 @@ from zoneinfo import ZoneInfo
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 THRESHOLD = 2.99
+MAX_ROUNDS = 8  # most times a batch is asked for while waiting for a second data center to answer
 SITE = os.environ.get("SITE_URL", "https://termraider.github.io/poetry-watch/")
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"}
 REPRINT_HINTS = ["public domain", "cheapest books", "gaeditori", "guru's press", "l'aleph", "classic books library",
@@ -31,11 +36,14 @@ def save(name, obj):
         json.dump(obj, f, separators=(",", ":"), ensure_ascii=False)
 
 
-def get(url, tries=3, as_json=True):
+def get(url, tries=3, as_json=True, headers=None):
+    """Fetches a URL. Pass a dict as headers to have it filled with the response headers (lowercase names)."""
     for t in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
                 body = r.read().decode("utf-8", "replace")
+                if headers is not None:
+                    headers.update({k.lower(): v for k, v in r.headers.items()})
             return json.loads(body) if as_json else body
         except Exception as e:  # rate limits and blips: back off and retry
             err = e
@@ -52,6 +60,62 @@ def lookup(ids):
         if x.get("trackId") and x.get("price") is not None:
             out[str(x["trackId"])] = x
     return out
+
+
+def lookup_center(ids):
+    """Like lookup(), but skips Apple's 24-hour cache and also returns which data center answered."""
+    headers = {}
+    j = get("https://itunes.apple.com/lookup?country=us&id=" + ",".join(ids) + f"&_={time.time_ns()}", headers=headers)
+    out = {str(x["trackId"]): x for x in (j or {}).get("results", []) if x.get("trackId") and x.get("price") is not None}
+    return (headers.get("x-apple-application-site") or "unknown") if j else None, out
+
+
+def read_prices(batches):
+    """Reads every batch until two data centers have answered. Returns ({id: result}, {id: {center: price}})."""
+    found, readings = {}, {}
+    centers = [set() for _ in batches]
+    for n in range(MAX_ROUNDS):
+        todo = [k for k, c in enumerate(centers) if len(c) < 2]
+        if not todo or (n >= 4 and len(set().union(*centers)) < 2):  # only one center is answering today
+            break
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for k, (center, out) in zip(todo, ex.map(lookup_center, [batches[k] for k in todo])):
+                if not center:
+                    continue
+                centers[k].add(center)
+                found.update(out)
+                for i, x in out.items():
+                    readings.setdefault(i, {})[center] = float(x["price"])
+    both = sum(len(c) >= 2 for c in centers)
+    print(f"{both} of {len(batches)} batches were confirmed by two Apple data centers ({', '.join(sorted(set().union(*centers)))}).")
+    return found, readings
+
+
+def settle(i, seen, last, prices, today):
+    """The price to trust for a book, or None when it isn't certain yet.
+
+    seen is {center: price} and last is the last price that was trusted. Two dicts in prices.json keep
+    track of the rest: unsure {id: [low, high, since]} for books whose data centers disagree, and
+    waiting {id: [price, since]} for new deals that only one data center has shown.
+    """
+    unsure, waiting = prices.setdefault("unsure", {}), prices.setdefault("waiting", {})
+    low, high = min(seen.values()), max(seen.values())
+    if low != high:
+        unsure[i] = [low, high, unsure[i][2] if i in unsure else today]
+        waiting.pop(i, None)
+        return None
+    if len(seen) < 2:
+        if i in unsure:  # one center can't settle a disagreement
+            return None
+        if low < THRESHOLD and (last is None or last >= THRESHOLD):
+            held = waiting.get(i)
+            if not held or held[0] != low:
+                held = waiting[i] = [low, today]
+            if held[1] == today:  # believed once it's still there on another day
+                return None
+    unsure.pop(i, None)
+    waiting.pop(i, None)
+    return low
 
 
 def page_info(book_id):
@@ -108,10 +172,7 @@ def main():
 
     ids = sorted(books, key=int)
     batches = [ids[i:i + 150] for i in range(0, len(ids), 150)]
-    found = {}
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        for part in ex.map(lookup, batches):
-            found.update(part)
+    found, readings = read_prices(batches)
     print(f"Apple returned {len(found)} of {len(ids)} books.")
     if len(found) < len(ids) * 0.5:
         sys.exit("Too few results from Apple; not saving anything this run.")
@@ -127,7 +188,6 @@ def main():
 
     candidates = []
     for i, x in found.items():
-        new = float(x["price"])
         m = books[i]
         art = x.get("artworkUrl100")
         if art and m.get("art") != art:
@@ -143,8 +203,15 @@ def main():
         if not m.get("lang") and not m.get("lg"):
             m["lg"] = guess_lang(m.get("title", "") + " " + (x.get("description") or ""))
         old = prices["books"].get(i)
-        old_p = old[0] if old else None
-        if new < THRESHOLD and (old_p is None or old_p >= THRESHOLD):
+        h = hist.setdefault(i, [])
+        last = h[-1][1] if h else None
+        new = settle(i, readings[i], last, prices, today)
+        if new is None:  # not certain: show the higher price if they disagree, and leave the history and drops alone
+            if i in prices["unsure"]:
+                high = prices["unsure"][i][1]
+                prices["books"][i] = [high] + (old[1:] if old else [high, today])
+            continue
+        if new < THRESHOLD and (last is None or last >= THRESHOLD):
             candidates.append(i)
         if old is None:
             prices["books"][i] = [new, new, today]
@@ -152,9 +219,9 @@ def main():
             old[0] = new
             if old[1] is None or new < old[1]:
                 old[1], old[2] = new, today
-        h = hist.setdefault(i, [])
-        if not h or h[-1][1] != new:
+        if last != new:
             h.append([today, new])
+    print(f"{len(prices['unsure'])} books have two prices at Apple, {len(prices['waiting'])} deals are waiting for a second look.")
 
     # Language and publisher for candidates (fetched once per book, then cached)
     need = [i for i in candidates if not books[i].get("lang")]

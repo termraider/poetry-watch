@@ -125,7 +125,8 @@ def main():
                 b["pub"] = pub
             if likely_reprint(pub):
                 excluded[i] = pub
-                for d in (books, prices["books"], hist, prices.get("missing", {})):
+                for d in (books, prices["books"], hist, prices.get("missing", {}),
+                          prices.get("unsure", {}), prices.get("waiting", {})):
                     d.pop(i, None)
                 dropped += 1
     print(f"Opened {done} book pages, dropped {dropped} reprints.")
