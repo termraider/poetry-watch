@@ -16,6 +16,7 @@ const apple = id => `https://books.apple.com/us/book/id${id}`;
 const art = (url, size) => url ? url.replace(/\/\d+x\d+(bb)?\.(jpg|png)$/, `/${size}x${size}bb.jpg`) : "";
 
 let MISSING = {}; const gone = id => !!MISSING[id];
+let UNSURE = {}; const unsure = id => gone(id) ? null : UNSURE[id]; // [low, high, since]: Apple's servers disagree on the price
 const cur = id => gone(id) ? null : (P[id] || [])[0] ?? null;
 const sortP = id => cur(id) ?? 999;
 let B = {}, P = {}, D = [], H = null, checked = "", since = "";
@@ -82,6 +83,8 @@ function tags(id, extra = {}) {
   const t = [];
   if (extra.ownTag && owned(id)) t.push(`<span class="tag mine">In my library</span>`);
   if (gone(id)) t.push(`<span class="tag rep" title="Apple's store didn't return this book in the last check">Not on Apple Books</span>`);
+  else if (unsure(id)) t.push(`<span class="tag rep" title="Apple's own servers disagree on this price, so check it in Apple Books">${money(unsure(id)[0])} or ${money(unsure(id)[1])}</span>`);
+  else if (extra.deal && p && p[0] >= 2.99) t.push(`<span class="tag rep">Deal over: now ${money(p[0])}</span>`);
   else if (p && p[0] > 0 && p[0] < 2.99 && p[0] <= p[1]) t.push(`<span class="tag atl">Lowest ever</span>`);
   if (b.src === "mine") t.push(`<span class="tag mine">Added by you</span>`);
   const lc = langOf(b), L = LANG(lc), guess = !b.lang && b.lg ? " (guess)" : "";
@@ -99,7 +102,7 @@ function card(id, was, now) {
   return `<a class="card${owned(id) ? " owned" : ""}" href="#/book/${id}">${cover(id)}<div><span class="btns">${nopeBtn(id)}${openBtn(id)}${ownBtn(id)}</span>
     <div class="poet">${esc(b.poet)}</div><div class="title">${esc(b.title)}</div>
     <div class="price">${was != null ? `<span class="was mono">${money(was)}</span>` : ""}<span class="now mono">${money(now)}</span></div>
-    ${tags(id, {sheet:1})}${b.pub ? `<div class="poet" style="margin-top:4px">${esc(b.pub)}</div>` : ""}</div></a>`;
+    ${tags(id, {sheet:1, deal:was !== undefined})}${b.pub ? `<div class="poet" style="margin-top:4px">${esc(b.pub)}</div>` : ""}</div></a>`;
 }
 
 // ---------- pages ----------
@@ -230,7 +233,7 @@ async function pageBook(id) {
   app.innerHTML = `<div class="book big">${cover(id, true)}<div>
     <a href="#/poet/${encodeURIComponent(b.poet)}">${esc(b.poet)}</a>
     <h1 style="margin-top:4px">${esc(b.title)}</h1>
-    ${gone(id) ? `<div class="empty" style="margin-top:12px">Apple's US store stopped listing this edition on ${fmtDate(MISSING[id])}, so it may have been removed or replaced. Poetry Watch keeps checking in case it comes back. Its last price was ${money(p[0])}.</div>` : `<div class="price" style="margin-top:12px"><span class="now mono" style="font-size:1.6rem">${money(p[0])}</span>${p[0] != null && p[0] <= p[1] ? "" : `<span class="muted">lowest seen ${money(p[1])}${p[2] ? " on " + fmtDate(p[2]) : ""}</span>`}</div>`}
+    ${gone(id) ? `<div class="empty" style="margin-top:12px">Apple's US store stopped listing this edition on ${fmtDate(MISSING[id])}, so it may have been removed or replaced. Poetry Watch keeps checking in case it comes back. Its last price was ${money(p[0])}.</div>` : `<div class="price" style="margin-top:12px"><span class="now mono" style="font-size:1.6rem">${money(p[0])}</span>${p[0] != null && p[0] <= p[1] ? "" : `<span class="muted">lowest seen ${money(p[1])}${p[2] ? " on " + fmtDate(p[2]) : ""}</span>`}</div>${unsure(id) ? `<div class="empty" style="margin-top:12px">Apple is giving two prices for this book, ${money(unsure(id)[0])} and ${money(unsure(id)[1])}, since ${fmtDate(unsure(id)[2])}. The lower one may be a sale that has ended, so check it in Apple Books before you buy.</div>` : ""}`}
     ${tags(id, {ownTag:1})}
     <dl><dt>Sheet</dt><dd>${esc(b.sheet)}${b.tab === "Reprint" ? " · reprint list" : ""}${b.src === "found" ? " · found by Poetry Watch" : b.src === "mine" ? " · added by you" : ""}</dd><dt>Type</dt><dd>${b.kind === "prose" ? "Novel or prose" : "Poetry"}</dd>${b.pub ? `<dt>Publisher</dt><dd>${esc(b.pub)}</dd>` : ""}${langOf(b) ? `<dt>Language</dt><dd>${esc(LANG(langOf(b)))}${!b.lang ? ' <span class="muted">(best guess)</span>' : ""}</dd>` : ""}${b.year ? `<dt>Released</dt><dd>${esc(b.year)}</dd>` : ""}<dt>Checked</dt><dd>${fmtDate(checked)}</dd></dl>
     <a href="${apple(id)}" target="_blank" rel="noopener"><button class="primary">Open in Apple Books</button></a> <button data-open="${id}" class="own wide">${BOOK_ICON} Books app</button> ${ownBtn(id, true)} ${nopeBtn(id, true)}
@@ -295,7 +298,7 @@ function alertLine(msg) { const p = document.createElement("p"); p.className = "
 function pageAbout() {
   app.innerHTML = `<div class="hero prose"><h1>How Poetry Watch works</h1>
   <p>Poetry Watch follows ${Object.keys(B).length.toLocaleString()} ebooks on the US Apple Books store. It started from four lists of poets: living poets, and poets who died in 1990–2026, 1950–1989 and 1900–1949. It now adds every other ebook Apple sells by those poets, novels and translations included, leaving out public-domain reprint outfits. Books you add from an Apple Books link show up too.</p>
-  <p>Every morning a small script on GitHub asks Apple's public price API for every book. A book counts as a <b>drop</b> when its price falls below $2.99 after being $2.99 or more, and its edition is in English or Spanish. Books that stay cheap aren't listed again until they go back up and drop once more.</p>
+  <p>Every morning a small script on GitHub asks Apple's public price API for every book. A book counts as a <b>drop</b> when its price falls below $2.99 after being $2.99 or more, and its edition is in English or Spanish. Apple's own servers sometimes disagree on a price, so each book is read from two of them, and a drop is only listed when they agree. Books that stay cheap aren't listed again until they go back up and drop once more.</p>
   <p><b>Lowest ever</b> means the price matches the lowest Poetry Watch has seen since ${fmtDate(since)}. <b>Likely unofficial</b> flags publishers that look like public-domain reprint outfits rather than the poet's established publisher. Those editions are often poorly formatted or incomplete.</p>
   <p>Subscribe to the <a href="feed.xml">RSS feed</a> to get drops in your reader. The data is plain JSON, free to reuse. Prices can change at any time, so check the price in Apple Books before you buy.</p>
   <p class="muted">A fan project, not affiliated with Apple.</p></div>`;
@@ -320,7 +323,7 @@ Promise.all([...["books", "prices", "drops"].map(f => fetch(`data/${f}.json`, {c
              fetch("data/library.json", {cache:"no-cache"}).then(r => r.ok ? r.json() : {}).catch(() => ({}))])
   .then(([b, p, d, lib]) => {
     REPO_LIB = Array.isArray(lib) ? Object.fromEntries(lib.map(id => [String(id), "repo"])) : (lib || {});
-    MISSING = p.missing || {};
+    MISSING = p.missing || {}; UNSURE = p.unsure || {};
     B = b; const c = $("#libcount"); if (c) c.textContent = ownedIds().length || ""; P = p.books; D = d.history; checked = p.checked; since = p.since || (D[0] && D[0].date) || checked;
     $("#checked").textContent = fmtDate(checked);
     addEventListener("hashchange", route); route();

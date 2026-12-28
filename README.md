@@ -12,9 +12,11 @@ A daily price tracker for 4,000+ poetry ebooks on Apple Books, built the same wa
 | file | contents |
 |---|---|
 | `data/books.json` | the watchlist: `{appleId: {poet, title, sheet, tab, art, lang, pub, year}}` |
-| `data/prices.json` | `{checked, since, books: {appleId: [price, lowest, lowestDate]}}` |
+| `data/prices.json` | `{checked, since, books: {appleId: [price, lowest, lowestDate]}, missing, unsure: {appleId: [low, high, since]}, waiting: {appleId: [price, since]}}` |
 | `data/history.json` | price changes: `{appleId: [[date, price], …]}` |
 | `data/drops.json` | `{history: [{date, drops: [[poet, title, was, now, sheet, appleId, lang, publisher], …]}]}` |
+
+Apple's data centers sometimes give different prices for the same book. Each book is read from two of them. If they disagree, it goes in `unsure`: the site shows the higher price with a note, and nothing is announced. If only one data center answers, a new deal goes in `waiting` until it's seen again on another day. Tests: `python -m unittest discover tests`.
 
 To add or remove books, edit `data/books.json` (the key is the Apple Books ID from the book's URL).
 
