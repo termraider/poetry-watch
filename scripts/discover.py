@@ -39,6 +39,11 @@ def load_opt(name, default):
         return default
 
 
+def save_all(books, prices, hist, poets, excluded):
+    save("books.json", books); save("prices.json", prices); save("history.json", hist)
+    save("poets.json", poets); save("excluded.json", excluded)
+
+
 def main():
     today = datetime.datetime.now(ZoneInfo("America/New_York")).date().isoformat()
     books, prices, hist = load("books.json"), load("prices.json"), load("history.json")
@@ -103,6 +108,7 @@ def main():
                 hist[i] = [[today, p]]
                 added += 1
     print(f"Checked {len(todo)} poets, added {added} books.")
+    save_all(books, prices, hist, poets, excluded)  # so a problem in the next step can't lose the new books
 
     # 3. Confirm language and publisher for found books; drop reprint outfits
     queue = [i for i, b in books.items() if b.get("src") == "found" and not b.get("pc")][:MAX_PAGES]
@@ -131,8 +137,7 @@ def main():
                 dropped += 1
     print(f"Opened {done} book pages, dropped {dropped} reprints.")
 
-    save("books.json", books); save("prices.json", prices); save("history.json", hist)
-    save("poets.json", poets); save("excluded.json", excluded)
+    save_all(books, prices, hist, poets, excluded)
 
 
 if __name__ == "__main__":

@@ -121,8 +121,8 @@ def settle(i, seen, last, prices, today):
 def page_info(book_id):
     """Language and publisher from the Apple Books web page (cached in books.json)."""
     h = get(f"https://books.apple.com/us/book/id{book_id}", as_json=False) or ""
-    lang = re.search(r'"inLanguage":"([^"]*)"', h)
-    pub = re.search(r'"publisher":"([^"]*)"', h)
+    lang = re.search(r'"inLanguage":"((?:[^"\\]|\\.)*)"', h)
+    pub = re.search(r'"publisher":"((?:[^"\\]|\\.)*)"', h)
     dec = lambda m: html.unescape(json.loads('"' + m.group(1) + '"')) if m else ""
     return dec(lang), dec(pub)
 
