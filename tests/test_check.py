@@ -72,5 +72,12 @@ class PriceRun(unittest.TestCase):
         self.assertEqual(self.prices["books"]["1"][0], 12.99)
 
 
+class PageInfo(unittest.TestCase):
+    def test_quotation_marks_in_publisher(self):
+        page = r'{"inLanguage":"en-US","publisher":"The \"Little\" Press &amp; Co.","x":1}'
+        with mock.patch.object(check, "get", lambda *a, **k: page):
+            self.assertEqual(check.page_info("1"), ("en-US", 'The "Little" Press & Co.'))
+
+
 if __name__ == "__main__":
     unittest.main()
