@@ -21,6 +21,28 @@ const cur = id => gone(id) ? null : (P[id] || [])[0] ?? null;
 const sortP = id => cur(id) ?? 999;
 let B = {}, P = {}, D = [], H = null, checked = "", since = "";
 
+// ---------- live prices ----------
+// The daily check can be a day old, and sales often end overnight. So the books on screen are looked up at Apple
+// again, and a price that has gone up replaces the saved one. A lower price is left for the daily check, which
+// compares two of Apple's data centers, because a single answer can be an old sale price.
+const LIVE = new Set();
+let liveTimer;
+function checkLive() { clearTimeout(liveTimer); liveTimer = setTimeout(runLive, 500); }
+async function runLive() {
+  const ids = [...new Set([...document.querySelectorAll("#app [data-own]")].map(el => el.dataset.own))].filter(id => P[id] && !LIVE.has(id));
+  if (!ids.length) return;
+  ids.forEach(id => LIVE.add(id));
+  let changed = false;
+  for (let k = 0; k < ids.length; k += 100) {
+    const part = ids.slice(k, k + 100);
+    try {
+      const j = await fetch(`https://itunes.apple.com/lookup?country=us&id=${part.join(",")}&_=${Date.now()}`, {cache:"no-store"}).then(r => r.json());
+      for (const x of j.results) if (P[x.trackId] && !unsure(x.trackId) && x.price > P[x.trackId][0]) { P[x.trackId][0] = x.price; changed = true; }
+    } catch { part.forEach(id => LIVE.delete(id)); break; } // offline or refused: keep the saved prices
+  }
+  if (changed) location.hash.startsWith("#/browse") || location.hash.startsWith("#/poet/") ? renderBrowse() : route(true);
+}
+
 // ---------- my library ----------
 // Books you own. Saved in this browser (pw_lib: {appleId: "YYYY-MM-DD" | 0 for removed}) on top of the
 // optional data/library.json in the repo, which also keeps owned books out of the phone alerts.
@@ -84,7 +106,7 @@ function tags(id, extra = {}) {
   if (extra.ownTag && owned(id)) t.push(`<span class="tag mine">In my library</span>`);
   if (gone(id)) t.push(`<span class="tag rep" title="Apple's store didn't return this book in the last check">Not on Apple Books</span>`);
   else if (unsure(id)) t.push(`<span class="tag rep" title="Apple's own servers disagree on this price, so check it in Apple Books">${money(unsure(id)[0])} or ${money(unsure(id)[1])}</span>`);
-  else if (extra.deal && p && p[0] >= 2.99) t.push(`<span class="tag rep">Deal over: now ${money(p[0])}</span>`);
+  else if (extra.deal) t.push(`<span class="tag rep">${extra.deal} deal is over</span>`);
   else if (p && p[0] > 0 && p[0] < 2.99 && p[0] <= p[1]) t.push(`<span class="tag atl">Lowest ever</span>`);
   if (b.src === "mine") t.push(`<span class="tag mine">Added by you</span>`);
   const lc = langOf(b), L = LANG(lc), guess = !b.lang && b.lg ? " (guess)" : "";
@@ -98,11 +120,13 @@ function tags(id, extra = {}) {
 }
 function card(id, was, now) {
   const b = B[id] || {poet:"", title:""};
-  now = now ?? cur(id);
+  const deal = now, over = deal != null && !unsure(id) && cur(id) >= 2.99;
+  if (over) was = null;
+  now = over ? cur(id) : now ?? cur(id);
   return `<a class="card${owned(id) ? " owned" : ""}" href="#/book/${id}">${cover(id)}<div><span class="btns">${nopeBtn(id)}${openBtn(id)}${ownBtn(id)}</span>
     <div class="poet">${esc(b.poet)}</div><div class="title">${esc(b.title)}</div>
     <div class="price">${was != null ? `<span class="was mono">${money(was)}</span>` : ""}<span class="now mono">${money(now)}</span></div>
-    ${tags(id, {sheet:1, deal:was !== undefined})}${b.pub ? `<div class="poet" style="margin-top:4px">${esc(b.pub)}</div>` : ""}</div></a>`;
+    ${tags(id, {sheet:1, deal:over ? money(deal) : ""})}${b.pub ? `<div class="poet" style="margin-top:4px">${esc(b.pub)}</div>` : ""}</div></a>`;
 }
 
 // ---------- pages ----------
@@ -214,6 +238,7 @@ function renderBrowse() {
     }).join("")}</tbody></table></div>` : `<div class="empty">No books match. <a href="${ADD_URL}" target="_blank" rel="noopener">Add one from an Apple Books link</a>.</div>`) +
     `<p class="muted" style="font-size:.9rem">${list.length.toLocaleString()} ${list.length === 1 ? "book" : "books"}${list.length > shown.length ? `, showing ${shown.length}` : ""}</p>` +
     (list.length > shown.length ? `<div class="more"><button id="more">Show more</button></div>` : "");
+  checkLive();
   const m = $("#more"); if (m) m.onclick = () => { state.n += 120; renderBrowse(); };
 }
 
@@ -300,7 +325,7 @@ function pageAbout() {
   <p>Poetry Watch follows ${Object.keys(B).length.toLocaleString()} ebooks on the US Apple Books store. It started from four lists of poets: living poets, and poets who died in 1990–2026, 1950–1989 and 1900–1949. It now adds every other ebook Apple sells by those poets, novels and translations included, leaving out public-domain reprint outfits. Books you add from an Apple Books link show up too.</p>
   <p>Every morning a small script on GitHub asks Apple's public price API for every book. A book counts as a <b>drop</b> when its price falls below $2.99 after being $2.99 or more, and its edition is in English or Spanish. Apple's own servers sometimes disagree on a price, so each book is read from two of them, and a drop is only listed when they agree. Books that stay cheap aren't listed again until they go back up and drop once more.</p>
   <p><b>Lowest ever</b> means the price matches the lowest Poetry Watch has seen since ${fmtDate(since)}. <b>Likely unofficial</b> flags publishers that look like public-domain reprint outfits rather than the poet's established publisher. Those editions are often poorly formatted or incomplete.</p>
-  <p>Subscribe to the <a href="feed.xml">RSS feed</a> to get drops in your reader. The data is plain JSON, free to reuse. Prices can change at any time, so check the price in Apple Books before you buy.</p>
+  <p>Subscribe to the <a href="feed.xml">RSS feed</a> to get drops in your reader. The data is plain JSON, free to reuse. Prices can change at any time, so when you open a page, the books on it are checked with Apple again and any price that has gone up is updated. Check the price in Apple Books before you buy.</p>
   <p class="muted">A fan project, not affiliated with Apple.</p></div>`;
 }
 
@@ -318,6 +343,7 @@ function route(keepScroll) {
   else if (page === "day") pageDay(arg);
   else if (page === "about") pageAbout();
   else pageDrops();
+  checkLive();
 }
 Promise.all([...["books", "prices", "drops"].map(f => fetch(`data/${f}.json`, {cache:"no-cache"}).then(r => r.json())),
              fetch("data/library.json", {cache:"no-cache"}).then(r => r.ok ? r.json() : {}).catch(() => ({}))])
